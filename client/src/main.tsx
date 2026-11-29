@@ -9,10 +9,17 @@ import { startLogin } from "./const";
 import "./index.css";
 
 if ("serviceWorker" in navigator) {
-  // The web install path is retired in preparation for the native mobile app.
-  // Remove legacy workers so no previous cache controls the current site.
-  void navigator.serviceWorker.getRegistrations().then(registrations => {
-    registrations.forEach(registration => void registration.unregister());
+  // Register push notifications service worker
+  window.addEventListener("load", () => {
+    navigator.serviceWorker
+      .register("/sw.js", { scope: "/" })
+      .then((reg) => {
+        // Auto-update SW if new version is found
+        reg.update().catch(() => {});
+      })
+      .catch((err) => {
+        console.warn("[SW] Push service worker registration failed:", err);
+      });
   });
 }
 

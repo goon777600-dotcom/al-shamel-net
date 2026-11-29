@@ -27,6 +27,9 @@ import {
   customerVouchers,
   CustomerVoucher,
   InsertCustomerVoucher,
+  pushSubscriptions,
+  PushSubscriptionRecord,
+  InsertPushSubscriptionRecord,
 } from "../drizzle/schema";
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -936,6 +939,20 @@ export async function approveTopUpRequest(
     data: JSON.stringify({ requestId, amount: amountNum, newBalance }),
   });
 
+  // Send push notification to user's phone lockscreen
+  try {
+    const { notifyUserPush } = await import("./pushService");
+    notifyUserPush(request.userId, {
+      title: "✅ تم شحن رصيد محفظتك",
+      body: `تمت الموافقة على طلب الشحن وإضافة مبلغ ${amountNum.toLocaleString("ar-YE")} ر.ي إلى محفظتك بنجاح! رصيدك الحالي: ${newBalance} ر.ي`,
+      url: "/wallet",
+      tag: `topup-approved-${requestId}`,
+      data: { requestId, amount: amountNum, newBalance, status: "approved" },
+    }).catch((err) => console.warn("[Push] Error notifying user on top-up approval:", err));
+  } catch (e) {
+    console.warn("[Push] Could not send user push on approval:", e);
+  }
+
   return { success: true, newBalance };
 }
 
@@ -984,6 +1001,20 @@ export async function rejectTopUpRequest(
       status: "rejected",
     }),
   });
+
+  // Send push notification to user's phone lockscreen
+  try {
+    const { notifyUserPush } = await import("./pushService");
+    notifyUserPush(request.userId, {
+      title: "❌ تنبيه بخصوص طلب شحن المحفظة",
+      body: `تعذر قبول طلب الشحن بمبلغ ${request.amount} ر.ي. السبب: ${reason}`,
+      url: "/wallet",
+      tag: `topup-rejected-${requestId}`,
+      data: { requestId, reason, status: "rejected" },
+    }).catch((err) => console.warn("[Push] Error notifying user on top-up rejection:", err));
+  } catch (e) {
+    console.warn("[Push] Could not send user push on rejection:", e);
+  }
 
   return { success: true };
 }
@@ -1295,6 +1326,20 @@ export async function createCustomerDirectDeposit(input: {
     data: JSON.stringify({ voucherNumber, amount: amountNum, type: "deposit" }),
   });
 
+  // Send push notification to user's phone lockscreen
+  try {
+    const { notifyUserPush } = await import("./pushService");
+    notifyUserPush(input.userId, {
+      title: "💰 تم إيداع رصيد في محفظتك",
+      body: `تم إيداع مبلغ ${amountNum.toLocaleString("ar-YE")} ر.ي في محفظتك بنجاح من الإدارة. رصيدك الحالي: ${newBalance} ر.ي`,
+      url: "/wallet",
+      tag: `deposit-${voucherNumber}`,
+      data: { voucherNumber, amount: amountNum, newBalance },
+    }).catch((err) => console.warn("[Push] Error notifying user on deposit:", err));
+  } catch (e) {
+    console.warn("[Push] Could not send user push on deposit:", e);
+  }
+
   return {
     success: true,
     voucherNumber,
@@ -1347,6 +1392,20 @@ export async function createCustomerReceiptVoucher(input: {
     content: `تم استلام سدادكم بمبلغ ${amountNum.toLocaleString("ar-YE")} ر.ي بنجاح بموجب سند قبض رقم (${voucherNumber}). شكراً لكم.`,
     data: JSON.stringify({ voucherNumber, amount: amountNum, type: "receipt" }),
   });
+
+  // Send push notification to user's phone lockscreen
+  try {
+    const { notifyUserPush } = await import("./pushService");
+    notifyUserPush(input.userId, {
+      title: "🧾 سند قبض رسمي (إثبات سداد)",
+      body: `تم استلام سدادكم بمبلغ ${amountNum.toLocaleString("ar-YE")} ر.ي بنجاح بموجب سند قبض رقم (${voucherNumber}). شكراً لكم.`,
+      url: "/wallet",
+      tag: `receipt-${voucherNumber}`,
+      data: { voucherNumber, amount: amountNum, type: "receipt" },
+    }).catch((err) => console.warn("[Push] Error notifying user on receipt voucher:", err));
+  } catch (e) {
+    console.warn("[Push] Could not send user push on receipt voucher:", e);
+  }
 
   // Calculate new balance owed after this receipt
   const [summary] = await db
@@ -1487,5 +1546,84 @@ export async function createCustomerAccountFromAdmin(input: {
     message: `تم فتح الحساب بنجاح للعميل (${cleanName})${input.initialDeposit ? ` وتم إيداع ${input.initialDeposit} ر.ي في محفظته فوراً.` : "."}`,
   };
 }
+
+export async function savePushSubscription(data: {
+  userId: number;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent?: string;
+}) {
+  const db = await getDb();
+  if (!db) return null;
+
+  const [existing] = await db
+    .select()
+    .from(pushSubscriptions)
+    .where(eq(pushSubscriptions.endpoint, data.endpoint))
+    .limit(1);
+
+  if (existing) {
+    await db
+      .update(pushSubscriptions)
+      .set({
+        userId: data.userId,
+        p256dh: data.p256dh,
+        auth: data.auth,
+        userAgent: data.userAgent || existing.userAgent,
+        updatedAt: new Date(),
+      })
+      .where(eq(pushSubscriptions.id, existing.id));
+    return { ...existing, ...data };
+  } else {
+    await db.insert(pushSubscriptions).values({
+      userId: data.userId,
+      endpoint: data.endpoint,
+      p256dh: data.p256dh,
+      auth: data.auth,
+      userAgent: data.userAgent || null,
+    });
+    const [inserted] = await db
+      .select()
+      .from(pushSubscriptions)
+      .where(eq(pushSubscriptions.endpoint, data.endpoint))
+      .limit(1);
+    return inserted;
+  }
+}
+
+export async function removePushSubscription(endpoint: string) {
+  const db = await getDb();
+  if (!db) return false;
+  await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, endpoint));
+  return true;
+}
+
+export async function getUserPushSubscriptions(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return await db
+    .select()
+    .from(pushSubscriptions)
+    .where(eq(pushSubscriptions.userId, userId));
+}
+
+export async function getAdminPushSubscriptions() {
+  const db = await getDb();
+  if (!db) return [];
+  const adminUsers = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.role, "admin"));
+
+  if (!adminUsers.length) return [];
+  const adminIds = adminUsers.map((u) => u.id);
+
+  return await db
+    .select()
+    .from(pushSubscriptions)
+    .where(sql`${pushSubscriptions.userId} IN (${sql.join(adminIds.map((id) => sql`${id}`), sql`, `)})`);
+}
+
 
 

@@ -733,6 +733,21 @@ export const appRouter = router({
               referenceNumber: input.referenceNumber,
             }),
           });
+
+          // Send push notification to admin lockscreen
+          const { notifyAdminsPush } = await import("./pushService");
+          notifyAdminsPush({
+            title: "💰 طلب شحن محفظة جديد",
+            body: `العميل (${ctx.user.name || "عميل"}) يطلب شحن ${input.amount} ر.ي عبر ${input.method}`,
+            url: "/admin",
+            tag: `topup-req-${topUpRequest.id}`,
+            data: {
+              requestId: topUpRequest.id,
+              userId: ctx.user.id,
+              amount: input.amount,
+              method: input.method,
+            },
+          }).catch((err) => console.warn("[Push] Error notifying admins:", err));
         } catch (e) {
           console.warn("Could not create notification for top-up request:", e);
         }
@@ -896,6 +911,50 @@ export const appRouter = router({
       .mutation(async ({ input }) => {
         return await deletePaymentMethod(input.id);
       }),
+  }),
+
+  pushNotifications: router({
+    getPublicKey: publicProcedure.query(async () => {
+      const { getVapidPublicKey } = await import("./pushService");
+      return { publicKey: getVapidPublicKey() };
+    }),
+    subscribe: protectedProcedure
+      .input(
+        z.object({
+          endpoint: z.string().min(1),
+          p256dh: z.string().min(1),
+          auth: z.string().min(1),
+          userAgent: z.string().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { savePushSubscription } = await import("./db");
+        await savePushSubscription({
+          userId: ctx.user.id,
+          endpoint: input.endpoint,
+          p256dh: input.p256dh,
+          auth: input.auth,
+          userAgent: input.userAgent,
+        });
+        return { success: true };
+      }),
+    unsubscribe: protectedProcedure
+      .input(z.object({ endpoint: z.string().min(1) }))
+      .mutation(async ({ input }) => {
+        const { removePushSubscription } = await import("./db");
+        await removePushSubscription(input.endpoint);
+        return { success: true };
+      }),
+    sendTest: protectedProcedure.mutation(async ({ ctx }) => {
+      const { notifyUserPush } = await import("./pushService");
+      const sentCount = await notifyUserPush(ctx.user.id, {
+        title: "🔔 إشعار تجريبي من الشامل",
+        body: `مرحباً بك يا ${ctx.user.name || "عزيزنا"}! إشعارات شاشة الجوال تعمل على جهازك بنجاح تام وسرعة فائقة.`,
+        url: ctx.user.role === "admin" ? "/admin" : "/wallet",
+        tag: `test-push-${Date.now()}`,
+      });
+      return { success: true, sentCount };
+    }),
   }),
 });
 

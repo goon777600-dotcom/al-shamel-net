@@ -223,3 +223,19 @@ export const customerVouchers = mysqlTable("customer_vouchers", {
 
 export type CustomerVoucher = typeof customerVouchers.$inferSelect;
 export type InsertCustomerVoucher = typeof customerVouchers.$inferInsert;
+
+// Web push subscriptions for mobile and browser lockscreen notifications
+export const pushSubscriptions = mysqlTable("push_subscriptions", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  endpoint: text("endpoint").notNull(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  userAgent: varchar("userAgent", { length: 255 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type PushSubscriptionRecord = typeof pushSubscriptions.$inferSelect;
+export type InsertPushSubscriptionRecord = typeof pushSubscriptions.$inferInsert;
+

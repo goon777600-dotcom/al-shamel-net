@@ -16,12 +16,25 @@ import {
   Phone,
   Sparkles,
   CheckCircle2,
+  BellRing,
+  Smartphone,
+  Volume2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { usePushNotifications } from "@/hooks/usePushNotifications";
 
 export default function AdminNotifications() {
   const utils = trpc.useUtils();
   const [activeTab, setActiveTab] = useState<"split" | "topup_request" | "new_user" | "purchase" | "all">("split");
+
+  const {
+    isSupported: isPushSupported,
+    isSubscribed: isPushSubscribed,
+    loading: isPushLoading,
+    subscribe: subscribePush,
+    unsubscribe: unsubscribePush,
+    sendTestNotification,
+  } = usePushNotifications();
 
   const { data: notifications = [], isLoading, refetch, isFetching } =
     trpc.notifications.getAdminList.useQuery({ limit: 100 }, {
@@ -137,6 +150,86 @@ export default function AdminNotifications() {
           </Button>
         </div>
       </div>
+
+      {/* Push Notifications Lockscreen Control Bar */}
+      {isPushSupported && (
+        <div className="mb-6 overflow-hidden rounded-2xl border border-blue-900/40 bg-gradient-to-r from-[#04162f] via-slate-900 to-[#07244c] p-4 text-white shadow-xl shadow-blue-950/10">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div className="flex items-center gap-3">
+              <div
+                className={`rounded-2xl p-3 ${
+                  isPushSubscribed
+                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm"
+                    : "bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse"
+                }`}
+              >
+                {isPushSubscribed ? <BellRing className="h-6 w-6" /> : <Smartphone className="h-6 w-6" />}
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-black text-white">
+                    {isPushSubscribed
+                      ? "إشعارات شاشة الجوال المباشرة: مفعلة بنجاح ✅"
+                      : "تفعيل إشعارات شاشة الجوال الفورية (Push Notifications)"}
+                  </h3>
+                  {isPushSubscribed ? (
+                    <span className="rounded-full bg-emerald-500/25 px-2.5 py-0.5 text-[10px] font-black text-emerald-300 border border-emerald-500/40">
+                      نشط على هذا الهاتف
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-black text-amber-200">
+                      موصى به للأدمن
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-slate-300 font-medium leading-relaxed">
+                  {isPushSubscribed
+                    ? "سيرن جوالك ويهتز فوراً على شاشة القفل بمجرد قيام أي عميل بطلب شحن محفظة حتى والتطبيق مغلق."
+                    : "فعّل التنبيهات لتصلك رنة واهتزاز على قفل الشاشة فور قيام أي عميل بإرسال طلب شحن، دون الحاجة للبقاء داخل الموقع."}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {isPushSubscribed ? (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => sendTestNotification()}
+                    disabled={isPushLoading}
+                    className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs h-9 shadow-md cursor-pointer active:scale-95 transition"
+                  >
+                    <Volume2 className="ml-1.5 h-3.5 w-3.5" />
+                    {isPushLoading ? "جاري الإرسال..." : "📲 اختبار رنة واهتزاز الجوال"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => unsubscribePush()}
+                    disabled={isPushLoading}
+                    className="border-slate-700 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white text-xs h-9 cursor-pointer"
+                  >
+                    إلغاء التفعيل
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => subscribePush()}
+                  disabled={isPushLoading}
+                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs h-9 shadow-md cursor-pointer active:scale-95 transition"
+                >
+                  <BellRing className="ml-1.5 h-4 w-4" />
+                  {isPushLoading ? "جاري التفعيل..." : "تفعيل الإشعارات على هذا الجوال 🔔"}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Category Tabs / Mode Selector */}
       <div className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-2 text-xs font-black">

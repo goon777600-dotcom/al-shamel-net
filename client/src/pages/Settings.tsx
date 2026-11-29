@@ -1,23 +1,91 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Bell, ChevronLeft, CircleUserRound, KeyRound, LifeBuoy, LogOut, Mail, ShieldCheck, Smartphone, WalletCards } from "lucide-react";
+import {
+  Bell,
+  BellRing,
+  ChevronLeft,
+  CircleUserRound,
+  KeyRound,
+  LifeBuoy,
+  LogOut,
+  Mail,
+  ShieldCheck,
+  Smartphone,
+  WalletCards,
+  Volume2,
+} from "lucide-react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
+import { usePushNotifications } from "@/hooks/usePushNotifications";
 
 export default function Settings() {
   const { user, logout } = useAuth();
   const [, navigate] = useLocation();
   const initials = (user?.name || "عميل الشامل").trim().slice(0, 1);
 
+  const {
+    isSupported: isPushSupported,
+    isSubscribed: isPushSubscribed,
+    loading: isPushLoading,
+    subscribe: subscribePush,
+    unsubscribe: unsubscribePush,
+    sendTestNotification,
+  } = usePushNotifications();
+
   if (!user) {
-    return <main className="shamel-premium-shell flex min-h-screen items-center justify-center p-4"><Card className="max-w-md p-7 text-center"><ShieldCheck className="mx-auto mb-4 h-10 w-10 text-blue-700" /><h1 className="text-xl font-black text-slate-950">إعدادات الحساب</h1><p className="mt-2 text-sm leading-6 text-slate-600">سجّل دخولك أولاً للوصول إلى إعداداتك الشخصية.</p><Button onClick={() => navigate("/")} className="mt-5 w-full bg-blue-700 hover:bg-blue-800">العودة إلى المتجر</Button></Card></main>;
+    return (
+      <main className="shamel-premium-shell flex min-h-screen items-center justify-center p-4">
+        <Card className="max-w-md p-7 text-center">
+          <ShieldCheck className="mx-auto mb-4 h-10 w-10 text-blue-700" />
+          <h1 className="text-xl font-black text-slate-950">إعدادات الحساب</h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">سجّل دخولك أولاً للوصول إلى إعداداتك الشخصية.</p>
+          <Button onClick={() => navigate("/")} className="mt-5 w-full bg-blue-700 hover:bg-blue-800">
+            العودة إلى المتجر
+          </Button>
+        </Card>
+      </main>
+    );
   }
 
+  const handleNotificationClick = async () => {
+    if (!isPushSupported) {
+      toast.error("متصفحك الحالي لا يدعم إشعارات الويب المباشرة.");
+      return;
+    }
+
+    if (isPushSubscribed) {
+      // Prompt user: test or unsubscribe
+      await sendTestNotification();
+    } else {
+      await subscribePush();
+    }
+  };
+
   const rows = [
-    { icon: WalletCards, title: "كروتي ومشترياتي", text: "راجع الكروت والرموز وسجل الشراء", onClick: () => navigate("/cards"), tone: "text-blue-700 bg-blue-50" },
-    { icon: Bell, title: "إشعارات الحساب", text: "سيتم تفعيل التنبيهات الرسمية مع نسخة الجوال النهائية", onClick: () => toast.info("ستنضم إشعارات التطبيق الرسمية في مرحلة الربط النهائية."), tone: "text-amber-700 bg-amber-50" },
-    { icon: LifeBuoy, title: "الدعم الفني", text: "الأسئلة الشائعة وطرق التواصل السريعة", onClick: () => navigate("/support"), tone: "text-emerald-700 bg-emerald-50" },
+    {
+      icon: WalletCards,
+      title: "كروتي ومشترياتي",
+      text: "راجع الكروت والرموز وسجل الشراء",
+      onClick: () => navigate("/cards"),
+      tone: "text-blue-700 bg-blue-50",
+    },
+    {
+      icon: isPushSubscribed ? BellRing : Bell,
+      title: isPushSubscribed ? "إشعارات شاشة الجوال (مفعلة ✅)" : "إشعارات شاشة الجوال (غير مفعلة)",
+      text: isPushSubscribed
+        ? "مفعلة على هذا الهاتف. اضغط هنا لإرسال إشعار تجريبي وفحص الرنة 📲"
+        : "اضغط هنا لتفعيل التنبيهات الفورية برنة واهتزاز على قفل الشاشة 🔔",
+      onClick: handleNotificationClick,
+      tone: isPushSubscribed ? "text-emerald-700 bg-emerald-50" : "text-amber-700 bg-amber-50",
+    },
+    {
+      icon: LifeBuoy,
+      title: "الدعم الفني",
+      text: "الأسئلة الشائعة وطرق التواصل السريعة",
+      onClick: () => navigate("/support"),
+      tone: "text-emerald-700 bg-emerald-50",
+    },
   ];
 
   return <main className="shamel-premium-shell min-h-screen p-4 pb-28"><div className="mx-auto max-w-2xl">

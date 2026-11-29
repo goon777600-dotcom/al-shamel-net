@@ -13,11 +13,13 @@ import {
   Clock,
   AlertTriangle,
   RefreshCw,
+  BellRing,
 } from "lucide-react";
 import { useState, useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { usePushNotifications } from "@/hooks/usePushNotifications";
 
 interface TopUpModalProps {
   open: boolean;
@@ -28,6 +30,13 @@ export default function TopUpModal({ open, onOpenChange }: TopUpModalProps) {
   const { user } = useAuth();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"request" | "my_requests" | "accounts">("request");
+
+  const {
+    isSupported: isPushSupported,
+    isSubscribed: isPushSubscribed,
+    loading: isPushLoading,
+    subscribe: subscribePush,
+  } = usePushNotifications();
 
   // Form states
   const [amount, setAmount] = useState("");
@@ -151,6 +160,18 @@ export default function TopUpModal({ open, onOpenChange }: TopUpModalProps) {
       refetchLimitStatus();
       refetchMyRequests();
       setActiveTab("my_requests");
+
+      if (isPushSupported && !isPushSubscribed) {
+        setTimeout(() => {
+          toast.info("💡 فعّل إشعارات شاشة الجوال لتصلك رسالة فورية أول ما يوافق المدير على طلبك!", {
+            action: {
+              label: "تفعيل 🔔",
+              onClick: () => subscribePush(),
+            },
+            duration: 8000,
+          });
+        }, 1200);
+      }
     },
     onError: (err) => {
       toast.error(err.message || "تعذر إرسال طلب الشحن");
@@ -316,6 +337,34 @@ export default function TopUpModal({ open, onOpenChange }: TopUpModalProps) {
                   <MessageCircle className="ml-1.5 h-3.5 w-3.5" />
                   مراسلة الإدارة عبر الواتساب (777600474) لمراجعة الطلب
                 </Button>
+              </div>
+            )}
+
+            {/* Push Notifications Enable Banner for Customers */}
+            {isPushSupported && !isPushSubscribed && user && (
+              <div className="rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50/70 p-3 shadow-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <div className="rounded-xl bg-blue-600 p-2 text-white shadow-xs shrink-0">
+                      <BellRing className="h-4 w-4 animate-bounce" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-black text-blue-950">تفعيل إشعارات شاشة الجوال</p>
+                      <p className="text-[11px] font-bold text-blue-800">
+                        لتصلك رنة وتنبيه فوري على شاشة هاتفك عند قبول طلب شحن محفظتك وإيداع الرصيد.
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => subscribePush()}
+                    disabled={isPushLoading}
+                    className="bg-blue-600 hover:bg-blue-700 text-white font-black text-xs h-8 shrink-0 cursor-pointer shadow-xs active:scale-95"
+                  >
+                    {isPushLoading ? "جاري التفعيل..." : "تفعيل التنبيهات 🔔"}
+                  </Button>
+                </div>
               </div>
             )}
 
