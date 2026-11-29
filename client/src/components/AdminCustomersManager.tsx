@@ -14,8 +14,6 @@ import {
   Ban,
   CheckCircle,
   Clock,
-  CreditCard,
-  Phone,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -29,55 +27,40 @@ import {
   PlusCircle,
   MessageCircle,
   Printer,
-  Sparkles,
   CheckCircle2,
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  ChevronLeft,
+  X,
+  Sparkles,
 } from "lucide-react";
 import { useState, useMemo } from "react";
 import { toast } from "sonner";
-
-interface DepositModalState {
-  open: boolean;
-  user: {
-    id: number;
-    name: string | null;
-    email: string | null;
-    balance: string;
-    balanceOwed?: string;
-  } | null;
-}
-
-interface ReceiptModalState {
-  open: boolean;
-  user: {
-    id: number;
-    name: string | null;
-    email: string | null;
-    balanceOwed?: string;
-  } | null;
-}
 
 export default function AdminCustomersManager() {
   const utils = trpc.useUtils();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "blocked" | "owed">("all");
 
-  // Dialog States
-  const [depositModal, setDepositModal] = useState<DepositModalState>({ open: false, user: null });
+  // Selected customer for the full profile modal
+  const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
+
+  // Active sub-tab inside Customer Profile: "overview" | "deposit" | "receipt" | "statement"
+  const [activeCustomerTab, setActiveCustomerTab] = useState<"overview" | "deposit" | "receipt" | "statement">("overview");
+
+  // Deposit Form State
   const [depositAmount, setDepositAmount] = useState("");
   const [depositMethod, setDepositMethod] = useState("تسليم نقداً / كاش مباشر");
   const [depositNotes, setDepositNotes] = useState("");
 
-  const [receiptModal, setReceiptModal] = useState<ReceiptModalState>({ open: false, user: null });
+  // Receipt Form State
   const [receiptAmount, setReceiptAmount] = useState("");
   const [receiptMethod, setReceiptMethod] = useState("تسليم نقداً / كاش مباشر");
   const [receiptRefNumber, setReceiptRefNumber] = useState("");
   const [receiptNotes, setReceiptNotes] = useState("");
 
-  const [statementUserId, setStatementUserId] = useState<number | null>(null);
-
+  // New Customer Modal
   const [createCustomerOpen, setCreateCustomerOpen] = useState(false);
   const [newCustName, setNewCustName] = useState("");
   const [newCustPhone, setNewCustPhone] = useState("");
@@ -90,11 +73,21 @@ export default function AdminCustomersManager() {
   const { data: users = [], isLoading, refetch, isFetching } = trpc.usersAdmin.list.useQuery();
   const { data: activePaymentMethods = [] } = trpc.paymentMethods.getAllActive.useQuery();
 
-  const { data: customerStatement, isLoading: isLoadingStatement, refetch: refetchStatement } =
-    trpc.usersAdmin.getStatement.useQuery(
-      { userId: statementUserId! },
-      { enabled: Boolean(statementUserId) }
-    );
+  // Fetch statement data when a customer is selected
+  const {
+    data: customerStatement,
+    isLoading: isLoadingStatement,
+    refetch: refetchStatement,
+  } = trpc.usersAdmin.getStatement.useQuery(
+    { userId: selectedCustomer?.id || 0 },
+    { enabled: Boolean(selectedCustomer?.id) }
+  );
+
+  // Keep selectedCustomer updated if users query refetches
+  const currentSelected = useMemo(() => {
+    if (!selectedCustomer) return null;
+    return users.find((u: any) => u.id === selectedCustomer.id) || selectedCustomer;
+  }, [users, selectedCustomer]);
 
   // Mutations
   const deleteMutation = trpc.usersAdmin.delete.useMutation({
@@ -103,6 +96,7 @@ export default function AdminCustomersManager() {
       void utils.usersAdmin.list.invalidate();
       void utils.admin.overview.invalidate();
       void utils.notifications.getAdminList.invalidate();
+      setSelectedCustomer(null);
     },
     onError: (err) => {
       toast.error(err.message || "تعذر إزالة العميل");
@@ -122,13 +116,16 @@ export default function AdminCustomersManager() {
 
   const directDepositMutation = trpc.usersAdmin.directDeposit.useMutation({
     onSuccess: (res) => {
-      toast.success(`تم إيداع مبلغ ${res.amount.toLocaleString("ar-YE")} ر.ي بنجاح في محفظة العميل (${res.userName || "العميل"}) بموجب سند رقم ${res.voucherNumber}!`);
+      toast.success(
+        `تم إيداع مبلغ ${res.amount.toLocaleString("ar-YE")} ر.ي بنجاح في محفظة (${res.userName || "العميل"}) بسند رقم ${res.voucherNumber}!`
+      );
       void utils.usersAdmin.list.invalidate();
       void utils.admin.overview.invalidate();
       void utils.topUp.getAdminRequests.invalidate();
-      setDepositModal({ open: false, user: null });
+      void refetchStatement();
       setDepositAmount("");
       setDepositNotes("");
+      setActiveCustomerTab("overview");
     },
     onError: (err) => {
       toast.error(err.message || "تعذر إتمام الإيداع");
@@ -144,10 +141,11 @@ export default function AdminCustomersManager() {
       );
       void utils.usersAdmin.list.invalidate();
       void utils.admin.overview.invalidate();
-      setReceiptModal({ open: false, user: null });
+      void refetchStatement();
       setReceiptAmount("");
       setReceiptRefNumber("");
       setReceiptNotes("");
+      setActiveCustomerTab("overview");
     },
     onError: (err) => {
       toast.error(err.message || "تعذر تسجيل سند القبض");
@@ -191,51 +189,16 @@ export default function AdminCustomersManager() {
     }
   };
 
-  // Quick Open Modal Helpers
-  const openDepositModal = (u: any) => {
-    setDepositModal({
-      open: true,
-      user: {
-        id: u.id,
-        name: u.name,
-        email: u.email,
-        balance: u.balance,
-        balanceOwed: u.balanceOwed,
-      },
-    });
-    setDepositAmount("");
-    setDepositNotes("");
-  };
-
-  const openReceiptModal = (u: any) => {
-    setReceiptModal({
-      open: true,
-      user: {
-        id: u.id,
-        name: u.name,
-        email: u.email,
-        balanceOwed: u.balanceOwed,
-      },
-    });
-    setReceiptAmount(Number(u.balanceOwed || 0) > 0 ? String(u.balanceOwed) : "");
-    setReceiptRefNumber("");
-    setReceiptNotes("");
-  };
-
-  const openStatementModal = (userId: number) => {
-    setStatementUserId(userId);
-  };
-
   const handleConfirmDeposit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!depositModal.user) return;
+    if (!currentSelected) return;
     const num = parseFloat(depositAmount);
     if (isNaN(num) || num <= 0) {
       toast.error("يرجى إدخال مبلغ إيداع صحيح");
       return;
     }
     directDepositMutation.mutate({
-      userId: depositModal.user.id,
+      userId: currentSelected.id,
       amount: num,
       paymentMethod: depositMethod,
       notes: depositNotes.trim() || undefined,
@@ -244,14 +207,14 @@ export default function AdminCustomersManager() {
 
   const handleConfirmReceipt = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!receiptModal.user) return;
+    if (!currentSelected) return;
     const num = parseFloat(receiptAmount);
     if (isNaN(num) || num <= 0) {
       toast.error("يرجى إدخال مبلغ سداد صحيح");
       return;
     }
     receiptVoucherMutation.mutate({
-      userId: receiptModal.user.id,
+      userId: currentSelected.id,
       amount: num,
       paymentMethod: receiptMethod,
       referenceNumber: receiptRefNumber.trim() || undefined,
@@ -285,7 +248,7 @@ export default function AdminCustomersManager() {
     });
   };
 
-  // WhatsApp Statement Formatter
+  // WhatsApp Statement Share
   const handleWhatsAppShare = () => {
     if (!customerStatement) return;
     const phone = customerStatement.user.phone || "";
@@ -307,7 +270,7 @@ export default function AdminCustomersManager() {
     } else {
       text += `⚠️ *المتبقي المطلوب سداده:* ${parseFloat(customerStatement.balanceOwed).toLocaleString("ar-YE")} ر.ي\n`;
     }
-    text += `💳 *رصيد المحفظة الحالي في التطبيق:* ${parseFloat(customerStatement.walletBalance).toLocaleString("ar-YE")} ر.ي\n`;
+    text += `💳 *رصيد المحفظة الحالي للتطبيق:* ${parseFloat(customerStatement.walletBalance).toLocaleString("ar-YE")} ر.ي\n`;
     text += `══════════════════════\n`;
     text += `*تفاصيل العمليات والسندات:*\n`;
     customerStatement.vouchers.slice(0, 10).forEach((v: any, idx: number) => {
@@ -316,7 +279,7 @@ export default function AdminCustomersManager() {
     });
     text += `══════════════════════\n`;
     text += `شكراً لتعاملكم مع شبكة الشامل نت 🌹\n`;
-    text += `للتواصل والاستفسار: 777600474`;
+    text += `للتواصل: 777600474`;
 
     const url = cleanTarget
       ? `https://wa.me/${cleanTarget}?text=${encodeURIComponent(text)}`
@@ -479,8 +442,9 @@ export default function AdminCustomersManager() {
   const quickAmounts = ["500", "1000", "2000", "5000", "10000", "20000"];
 
   return (
-    <Card className="overflow-hidden border border-blue-200 bg-white/95 p-5 shadow-xl shadow-blue-950/5 sm:p-7">
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <Card className="overflow-hidden border border-blue-200 bg-white/95 p-4 sm:p-7 shadow-xl shadow-blue-950/5">
+      {/* Page Header */}
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <div className="rounded-2xl bg-[#04162f] p-3 text-amber-300">
             <Users className="h-6 w-6" />
@@ -493,7 +457,7 @@ export default function AdminCustomersManager() {
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-600">
-              إيداع رصيد بالمحفظة، إصدار سندات قبض وسداد لتصفير الحسابات، واستخراج كشوفات الحساب المعتمدة.
+              اضغط على اسم أي عميل لفتح ملفه المالي، إيداع رصيد بالمحفظة، وتسجيل سندات القبض ومشاركة الكشف.
             </p>
           </div>
         </div>
@@ -521,12 +485,12 @@ export default function AdminCustomersManager() {
       </div>
 
       {/* Search and Filters */}
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1">
           <Input
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="بحث باسم العميل أو رقم الهاتف أو البريد…"
+            placeholder="بحث باسم العميل أو رقم الهاتف…"
             className="h-10 pr-9 text-xs font-bold"
           />
           <Search className="absolute right-3 top-3 h-4 w-4 text-slate-400" />
@@ -568,10 +532,11 @@ export default function AdminCustomersManager() {
         </div>
       </div>
 
+      {/* Clean Mobile-Friendly Customer List (Click row to open details) */}
       {isLoading ? (
         <div className="flex items-center justify-center py-12">
           <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
-          <span className="mr-2 text-xs font-bold text-slate-500">جارٍ تحميل دليل العملاء والحسابات…</span>
+          <span className="mr-2 text-xs font-bold text-slate-500">جارٍ تحميل دليل العملاء…</span>
         </div>
       ) : filteredUsers.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
@@ -579,7 +544,7 @@ export default function AdminCustomersManager() {
           <p className="font-black text-slate-700 text-sm">لا يوجد عملاء مطابقين للبحث</p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {filteredUsers.map((u: any) => {
             const isAdmin = u.role === "admin" || u.email === "nabel7720079495@gmail.com";
             const isBlocked = u.status === "blocked";
@@ -588,158 +553,91 @@ export default function AdminCustomersManager() {
             return (
               <div
                 key={u.id}
-                className={`rounded-2xl border p-4 transition ${
+                onClick={() => {
+                  setSelectedCustomer(u);
+                  setActiveCustomerTab("overview");
+                }}
+                className={`group flex items-center justify-between p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer active:scale-[0.99] select-none ${
                   isBlocked
-                    ? "border-rose-200 bg-rose-50/50"
+                    ? "border-rose-200 bg-rose-50/40 hover:bg-rose-50"
                     : balanceOwedNum > 0
-                    ? "border-amber-300 bg-amber-50/20 hover:border-amber-400"
+                    ? "border-amber-300 bg-amber-50/30 hover:border-amber-400 hover:bg-amber-50/60"
                     : isAdmin
-                    ? "border-amber-200 bg-amber-50/30"
-                    : "border-slate-200 bg-white hover:border-blue-200"
+                    ? "border-amber-200 bg-amber-50/20 hover:bg-amber-50/50"
+                    : "border-slate-200 bg-white hover:border-blue-300 hover:shadow-sm"
                 }`}
               >
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                  {/* User info */}
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={`rounded-2xl p-2.5 shrink-0 ${
-                        isBlocked
-                          ? "bg-rose-100 text-rose-700"
-                          : isAdmin
-                          ? "bg-amber-100 text-amber-800"
-                          : balanceOwedNum > 0
-                          ? "bg-amber-100 text-amber-900"
-                          : "bg-blue-100 text-blue-700"
-                      }`}
-                    >
-                      {isBlocked ? (
-                        <UserX className="h-5 w-5" />
-                      ) : isAdmin ? (
-                        <ShieldCheck className="h-5 w-5" />
-                      ) : (
-                        <UserCheck className="h-5 w-5" />
+                {/* Left: Avatar & Name */}
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`rounded-2xl p-2.5 shrink-0 ${
+                      isBlocked
+                        ? "bg-rose-100 text-rose-700"
+                        : isAdmin
+                        ? "bg-amber-100 text-amber-800"
+                        : balanceOwedNum > 0
+                        ? "bg-amber-100 text-amber-900"
+                        : "bg-blue-100 text-blue-700"
+                    }`}
+                  >
+                    {isBlocked ? (
+                      <UserX className="h-5 w-5" />
+                    ) : isAdmin ? (
+                      <ShieldCheck className="h-5 w-5" />
+                    ) : (
+                      <UserCheck className="h-5 w-5" />
+                    )}
+                  </div>
+
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="font-black text-slate-950 text-base truncate group-hover:text-blue-900 transition">
+                        {u.name || "عميل بدون اسم"}
+                      </p>
+                      {isAdmin && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900 border border-amber-300 shrink-0">
+                          👑 مدير
+                        </span>
                       )}
                     </div>
 
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-black text-slate-950 text-base">{u.name || "عميل بدون اسم"}</p>
-                        {isAdmin && (
-                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900 border border-amber-300">
-                            👑 مدير النظام
-                          </span>
-                        )}
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
-                            isBlocked ? "bg-rose-100 text-rose-800" : "bg-emerald-100 text-emerald-800"
-                          }`}
-                        >
-                          {isBlocked ? "🚫 محظور" : "✅ نشط"}
+                    <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
+                      {u.email && (
+                        <span className="font-mono font-bold text-slate-700">
+                          {u.email.includes("@") ? "📧 " : "📱 "}
+                          {u.email}
                         </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
 
-                        {/* Account Financial Status Badge */}
-                        {!isAdmin && (
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-black ${
-                              balanceOwedNum > 0
-                                ? "bg-amber-200 text-amber-950 border border-amber-400 font-mono"
-                                : "bg-emerald-100 text-emerald-900 border border-emerald-300"
-                            }`}
-                          >
-                            {balanceOwedNum > 0
-                              ? `⚠️ عليه حساب: ${balanceOwedNum.toLocaleString("ar-YE")} ر.ي`
-                              : "✅ خالص ومسدد (0 ر.ي)"}
-                          </span>
-                        )}
-                      </div>
+                {/* Right: Balances & Chevron */}
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="text-left sm:text-right">
+                    <div className="flex items-center gap-1.5 justify-end">
+                      <span className="text-[10px] font-bold text-slate-500 hidden sm:inline">المحفظة:</span>
+                      <span className="font-black text-emerald-700 font-mono text-sm sm:text-base">
+                        {parseFloat(u.balance).toLocaleString("ar-YE")} <small className="text-[10px]">ر.ي</small>
+                      </span>
+                    </div>
 
-                      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-                        {u.email && (
-                          <p className="flex items-center gap-1 font-mono text-slate-800 font-bold">
-                            {u.email.includes("@") ? "📧 " : "📱 "}
-                            {u.email}
-                          </p>
-                        )}
-                        <p>
-                          <span className="font-bold text-slate-700">رصيد المحفظة:</span>{" "}
-                          <span className="font-black text-emerald-700 font-mono">
-                            {parseFloat(u.balance).toLocaleString("ar-YE")} ر.ي
+                    <div className="mt-0.5">
+                      {!isAdmin ? (
+                        balanceOwedNum > 0 ? (
+                          <span className="rounded-full bg-amber-200 text-amber-950 border border-amber-400 px-2 py-0.5 text-[10px] font-black font-mono">
+                            ⚠️ عليه: {balanceOwedNum.toLocaleString("ar-YE")} ر.ي
                           </span>
-                        </p>
-                        <p>
-                          <span className="font-bold text-slate-700">الكروت المشتراة:</span>{" "}
-                          <span className="font-bold text-blue-700">{u.totalPurchases} كرت</span>
-                        </p>
-                        <p className="flex items-center gap-1 text-[11px] text-slate-400">
-                          <Clock className="h-3 w-3" />
-                          انضم: {new Date(u.createdAt).toLocaleDateString("ar-YE")}
-                        </p>
-                      </div>
+                        ) : (
+                          <span className="rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 px-2 py-0.5 text-[10px] font-black">
+                            ✅ خالص (0 ر.ي)
+                          </span>
+                        )
+                      ) : null}
                     </div>
                   </div>
 
-                  {/* Actions & Financial Buttons */}
-                  <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
-                    {!isAdmin ? (
-                      <>
-                        <Button
-                          size="sm"
-                          onClick={() => openDepositModal(u)}
-                          className="h-8 px-2.5 text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer active:scale-95"
-                          title="إيداع رصيد فوري بمحفظة العميل"
-                        >
-                          <DollarSign className="ml-1 h-3.5 w-3.5" /> إيداع
-                        </Button>
-
-                        <Button
-                          size="sm"
-                          onClick={() => openReceiptModal(u)}
-                          className="h-8 px-2.5 text-xs font-black bg-blue-700 hover:bg-blue-800 text-white shadow-xs cursor-pointer active:scale-95"
-                          title="تسجيل سند قبض وسداد لتصفير الحساب"
-                        >
-                          <Receipt className="ml-1 h-3.5 w-3.5" /> سند قبض
-                        </Button>
-
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => openStatementModal(u.id)}
-                          className="h-8 px-2.5 text-xs font-bold border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
-                          title="عرض ومشاركة كشف الحساب والعمليات"
-                        >
-                          <FileText className="ml-1 h-3.5 w-3.5 text-slate-600" /> كشف الحساب
-                        </Button>
-
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleToggleBlock(u.id, u.status || "active", u.name)}
-                          disabled={blockMutation.isPending}
-                          className={`h-8 px-2 text-xs font-bold ${
-                            isBlocked
-                              ? "border-emerald-300 text-emerald-700 hover:bg-emerald-50"
-                              : "border-amber-300 text-amber-800 hover:bg-amber-50"
-                          }`}
-                          title={isBlocked ? "فك الحظر" : "حظر العميل"}
-                        >
-                          {isBlocked ? <CheckCircle className="h-3.5 w-3.5 text-emerald-600" /> : <Ban className="h-3.5 w-3.5 text-amber-600" />}
-                        </Button>
-
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleDelete(u.id, u.name)}
-                          disabled={deleteMutation.isPending}
-                          className="h-8 px-2 text-xs font-bold border-rose-200 text-rose-700 hover:bg-rose-50"
-                          title="إزالة العميل نهائياً"
-                        >
-                          <Trash2 className="h-3.5 w-3.5 text-rose-600" />
-                        </Button>
-                      </>
-                    ) : (
-                      <span className="text-[11px] font-bold text-slate-400">حساب المدير محمي</span>
-                    )}
-                  </div>
+                  <ChevronLeft className="h-5 w-5 text-slate-400 group-hover:text-blue-700 group-hover:-translate-x-1 transition" />
                 </div>
               </div>
             );
@@ -747,411 +645,464 @@ export default function AdminCustomersManager() {
         </div>
       )}
 
-      {/* 1. Modal: Direct Deposit */}
-      <Dialog open={depositModal.open} onOpenChange={(open) => !open && setDepositModal({ open: false, user: null })}>
-        <DialogContent dir="rtl" className="max-w-md p-5 sm:p-6">
-          <DialogHeader>
-            <DialogTitle className="text-right text-base font-black text-emerald-950 flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 text-sm shadow-xs">
-                💰
-              </span>
-              <span>إيداع رصيد مباشر في محفظة العميل</span>
-            </DialogTitle>
-            <DialogDescription className="text-right text-xs text-slate-500">
-              سيتم إضافة المبلغ لمحفظة العميل فوراً ليتمكن من شراء الكروت، وتُسجل كعملية إيداع في حسابه والخزينة.
-            </DialogDescription>
-          </DialogHeader>
-
-          {depositModal.user && (
-            <form onSubmit={handleConfirmDeposit} className="space-y-3.5 my-2">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-500">العميل:</span>
-                  <span className="font-black text-slate-900">{depositModal.user.name || "العميل"}</span>
+      {/* ============================================================== */}
+      {/* Customer Profile & Financial Sheet Modal (عند الضغط على العميل) */}
+      {/* ============================================================== */}
+      <Dialog
+        open={Boolean(currentSelected)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedCustomer(null);
+            setActiveCustomerTab("overview");
+          }
+        }}
+      >
+        <DialogContent dir="rtl" className="max-w-xl max-h-[92vh] overflow-y-auto p-5 sm:p-6">
+          {currentSelected && (
+            <div className="space-y-4">
+              {/* Profile Header */}
+              <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-3">
+                  <div className="rounded-2xl bg-blue-100 text-blue-900 p-3">
+                    <UserCheck className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-black text-slate-950">{currentSelected.name || "العميل"}</h3>
+                    <p className="text-xs text-slate-600 font-mono font-bold mt-0.5">
+                      {currentSelected.email ? `📱 ${currentSelected.email}` : "بدون رقم هاتف مسجل"}
+                    </p>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-500">رصيد المحفظة الحالي:</span>
-                  <span className="font-black font-mono text-emerald-700">
-                    {parseFloat(depositModal.user.balance).toLocaleString("ar-YE")} ر.ي
-                  </span>
-                </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-black text-slate-800 mb-1">
-                  المبلغ المراد إيداعه (ريال يمني) <span className="text-rose-600">*</span>
-                </label>
-                <div className="relative">
-                  <Input
-                    type="number"
-                    min="50"
-                    step="50"
-                    required
-                    value={depositAmount}
-                    onChange={(e) => setDepositAmount(e.target.value)}
-                    placeholder="أدخل المبلغ (مثال: 10000)"
-                    className="font-black text-slate-900 pr-9 text-base h-11"
-                  />
-                  <DollarSign className="absolute right-2.5 top-3 h-4 w-4 text-slate-400" />
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {quickAmounts.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => setDepositAmount(q)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-black transition cursor-pointer ${
-                        depositAmount === q
-                          ? "border-emerald-500 bg-emerald-50 text-emerald-900 shadow-xs"
-                          : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                      }`}
-                    >
-                      {Number(q).toLocaleString("ar-YE")} ر.ي
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-black text-slate-800 mb-1">طريقة الاستلام / الإيداع</label>
-                <select
-                  value={depositMethod}
-                  onChange={(e) => setDepositMethod(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-900 outline-none"
-                >
-                  <option value="تسليم نقداً / كاش مباشر">💵 تسليم نقداً / كاش مباشر</option>
-                  {activePaymentMethods.map((pm) => (
-                    <option key={pm.id} value={`${pm.name} (${pm.accountNumber})`}>
-                      {pm.icon || "🏦"} {pm.name} - {pm.accountNumber}
-                    </option>
-                  ))}
-                  <option value="حساب آجل / بانتظار السداد">⏳ حساب آجل / بانتظار السداد</option>
-                  <option value="حوالة صرافة / أخرى">📄 حوالة صرافة / أخرى</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-black text-slate-800 mb-1">ملاحظات أو بيان العملية (اختياري)</label>
-                <Input
-                  value={depositNotes}
-                  onChange={(e) => setDepositNotes(e.target.value)}
-                  placeholder="مثال: رصيد بانتظار السداد / إيداع كاش الصعيد"
-                  className="text-xs font-bold h-9"
-                />
-              </div>
-
-              <DialogFooter className="gap-2 sm:gap-2 flex-row sm:justify-start pt-2">
-                <Button
-                  type="submit"
-                  disabled={directDepositMutation.isPending || !depositAmount}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-10 cursor-pointer"
-                >
-                  <CheckCircle2 className="ml-1.5 h-4 w-4" />
-                  {directDepositMutation.isPending ? "جارٍ الإيداع…" : "تأكيد إيداع الرصيد فوراً"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setDepositModal({ open: false, user: null })}
-                  disabled={directDepositMutation.isPending}
-                  className="text-xs font-bold h-10 cursor-pointer"
-                >
-                  إلغاء
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* 2. Modal: Receipt Voucher (سند قبض وسداد) */}
-      <Dialog open={receiptModal.open} onOpenChange={(open) => !open && setReceiptModal({ open: false, user: null })}>
-        <DialogContent dir="rtl" className="max-w-md p-5 sm:p-6">
-          <DialogHeader>
-            <DialogTitle className="text-right text-base font-black text-blue-950 flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-100 text-blue-700 text-sm shadow-xs">
-                🧾
-              </span>
-              <span>تسجيل سند قبض وسداد (تصفير الحساب)</span>
-            </DialogTitle>
-            <DialogDescription className="text-right text-xs text-slate-500">
-              تسجيل استلام مبلغ السداد من العميل لتخفيض أو تصفير حسابه المالي (خالص 0 ر.ي) وتوثيق استلام الكاش/الحوالة.
-            </DialogDescription>
-          </DialogHeader>
-
-          {receiptModal.user && (
-            <form onSubmit={handleConfirmReceipt} className="space-y-3.5 my-2">
-              <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 text-xs space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-500">العميل:</span>
-                  <span className="font-black text-slate-900">{receiptModal.user.name || "العميل"}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-500">المبلغ المطلوب عليه حالياً:</span>
-                  <span className="font-black font-mono text-rose-700">
-                    {Number(receiptModal.user.balanceOwed || 0) > 0
-                      ? `${Number(receiptModal.user.balanceOwed).toLocaleString("ar-YE")} ر.ي`
-                      : "0 ر.ي (الحساب خالص)"}
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-black text-slate-800">
-                    مبلغ السداد المقبوض (ريال يمني) <span className="text-rose-600">*</span>
-                  </label>
-                  {Number(receiptModal.user.balanceOwed || 0) > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setReceiptAmount(String(receiptModal.user?.balanceOwed))}
-                      className="text-[11px] font-black text-blue-700 underline cursor-pointer"
-                    >
-                      سداد كامل الحساب ({Number(receiptModal.user.balanceOwed).toLocaleString("ar-YE")} ر.ي)
-                    </button>
-                  )}
-                </div>
-                <div className="relative">
-                  <Input
-                    type="number"
-                    min="1"
-                    step="50"
-                    required
-                    value={receiptAmount}
-                    onChange={(e) => setReceiptAmount(e.target.value)}
-                    placeholder="أدخل مبلغ السداد"
-                    className="font-black text-slate-900 pr-9 text-base h-11"
-                  />
-                  <Receipt className="absolute right-2.5 top-3 h-4 w-4 text-slate-400" />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-xs font-black text-slate-800 mb-1">طريقة القبض</label>
-                  <select
-                    value={receiptMethod}
-                    onChange={(e) => setReceiptMethod(e.target.value)}
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-900 outline-none"
+                <div className="text-left">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+                      currentSelected.status === "blocked"
+                        ? "bg-rose-100 text-rose-800"
+                        : "bg-emerald-100 text-emerald-800"
+                    }`}
                   >
-                    <option value="تسليم نقداً / كاش مباشر">💵 تسليم كاش مباشر</option>
-                    <option value="بنك الشمول">🏦 بنك الشمول</option>
-                    <option value="بنك القطيبي">🏦 بنك القطيبي</option>
-                    <option value="حوالة صرافة / الكريمي">📄 الكريمي / النجم</option>
-                    <option value="أخرى">أخرى</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-black text-slate-800 mb-1">رقم السند/الحوالة</label>
-                  <Input
-                    value={receiptRefNumber}
-                    onChange={(e) => setReceiptRefNumber(e.target.value)}
-                    placeholder="رقم السند إن وجد"
-                    className="text-xs font-bold h-10"
-                  />
+                    {currentSelected.status === "blocked" ? "🚫 محظور" : "✅ نشط"}
+                  </span>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-black text-slate-800 mb-1">بيان السند (اختياري)</label>
-                <Input
-                  value={receiptNotes}
-                  onChange={(e) => setReceiptNotes(e.target.value)}
-                  placeholder="مثال: سداد حساب شهر كامل / دفعة نقدية"
-                  className="text-xs font-bold h-9"
-                />
-              </div>
-
-              <DialogFooter className="gap-2 sm:gap-2 flex-row sm:justify-start pt-2">
-                <Button
-                  type="submit"
-                  disabled={receiptVoucherMutation.isPending || !receiptAmount}
-                  className="flex-1 bg-blue-700 hover:bg-blue-800 text-white font-black text-xs h-10 cursor-pointer"
-                >
-                  <CheckCircle2 className="ml-1.5 h-4 w-4" />
-                  {receiptVoucherMutation.isPending ? "جارٍ تسجيل السند…" : "تأكيد سند القبض وتصفير الحساب"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setReceiptModal({ open: false, user: null })}
-                  disabled={receiptVoucherMutation.isPending}
-                  className="text-xs font-bold h-10 cursor-pointer"
-                >
-                  إلغاء
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* 3. Modal: Customer Statement (كشف الحساب الرسمي) */}
-      <Dialog open={Boolean(statementUserId)} onOpenChange={(open) => !open && setStatementUserId(null)}>
-        <DialogContent dir="rtl" className="max-w-2xl max-h-[90vh] overflow-y-auto p-5 sm:p-6">
-          <DialogHeader>
-            <DialogTitle className="text-right text-base font-black text-slate-950 flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-100 text-amber-900 text-sm shadow-xs">
-                📋
-              </span>
-              <span>كشف حساب مالي تفصيلي - {customerStatement?.user.name || "العميل"}</span>
-            </DialogTitle>
-            <DialogDescription className="text-right text-xs text-slate-500">
-              ملخص إجمالي الإيداعات وسندات القبض وحساب العميل مع إمكانية المشاركة بالواتساب أو الطباعة الرسمية.
-            </DialogDescription>
-          </DialogHeader>
-
-          {isLoadingStatement ? (
-            <div className="flex items-center justify-center py-12">
-              <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
-              <span className="mr-2 text-xs font-bold text-slate-500">جارٍ إعداد كشف الحساب…</span>
-            </div>
-          ) : customerStatement ? (
-            <div className="space-y-4 my-2">
-              {/* Summary Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-center">
-                  <span className="block text-[10px] font-bold text-blue-800 mb-0.5">إجمالي الإيداعات</span>
-                  <span className="text-base font-black text-blue-950 font-mono">
-                    {parseFloat(customerStatement.totalDeposits).toLocaleString("ar-YE")}
-                  </span>
-                  <span className="text-[10px] text-slate-500 block">ر.ي</span>
-                </div>
-
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-center">
-                  <span className="block text-[10px] font-bold text-emerald-800 mb-0.5">إجمالي المسدد (قبض)</span>
-                  <span className="text-base font-black text-emerald-950 font-mono">
-                    {parseFloat(customerStatement.totalReceipts).toLocaleString("ar-YE")}
-                  </span>
-                  <span className="text-[10px] text-slate-500 block">ر.ي</span>
+              {/* Financial Summary Cards */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-right">
+                  <span className="block text-[11px] font-bold text-emerald-800">💰 رصيد المحفظة بالتطبيق</span>
+                  <p className="text-2xl font-black text-emerald-950 font-mono mt-0.5">
+                    {parseFloat(currentSelected.balance).toLocaleString("ar-YE")}{" "}
+                    <span className="text-xs font-normal">ر.ي</span>
+                  </p>
+                  <span className="text-[10px] text-emerald-700 block mt-0.5 font-bold">جاهز للشراء في هاتفه</span>
                 </div>
 
                 <div
-                  className={`rounded-xl border p-3 text-center ${
-                    customerStatement.isFullySettled
-                      ? "border-emerald-200 bg-emerald-100/60"
-                      : "border-amber-300 bg-amber-50"
+                  className={`rounded-2xl border p-3.5 text-right ${
+                    Number(currentSelected.balanceOwed || 0) > 0
+                      ? "border-amber-300 bg-amber-50"
+                      : "border-blue-200 bg-blue-50/70"
                   }`}
                 >
-                  <span className="block text-[10px] font-bold text-slate-700 mb-0.5">الصافي المتبقي</span>
-                  <span
-                    className={`text-base font-black font-mono ${
-                      customerStatement.isFullySettled ? "text-emerald-800" : "text-amber-900"
+                  <span className="block text-[11px] font-bold text-slate-700">📊 الحساب المالي (السداد)</span>
+                  <p
+                    className={`text-2xl font-black font-mono mt-0.5 ${
+                      Number(currentSelected.balanceOwed || 0) > 0 ? "text-amber-900" : "text-blue-950"
                     }`}
                   >
-                    {customerStatement.isFullySettled
-                      ? "0 ر.ي (خالص)"
-                      : `${parseFloat(customerStatement.balanceOwed).toLocaleString("ar-YE")} ر.ي`}
+                    {Number(currentSelected.balanceOwed || 0) > 0
+                      ? `${Number(currentSelected.balanceOwed).toLocaleString("ar-YE")} ر.ي`
+                      : "0 ر.ي"}
+                  </p>
+                  <span
+                    className={`text-[10px] block mt-0.5 font-black ${
+                      Number(currentSelected.balanceOwed || 0) > 0 ? "text-rose-700" : "text-emerald-700"
+                    }`}
+                  >
+                    {Number(currentSelected.balanceOwed || 0) > 0 ? "⚠️ عليه متبقي سداد" : "✅ خالص ومسدد بالكامل"}
                   </span>
-                  <span className="text-[10px] text-slate-500 block">
-                    {customerStatement.isFullySettled ? "مسدد بالكامل" : "مطلوب سداده"}
-                  </span>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-center">
-                  <span className="block text-[10px] font-bold text-slate-600 mb-0.5">رصيد المحفظة الحالي</span>
-                  <span className="text-base font-black text-slate-900 font-mono">
-                    {parseFloat(customerStatement.walletBalance).toLocaleString("ar-YE")}
-                  </span>
-                  <span className="text-[10px] text-slate-500 block">ر.ي بالتطبيق</span>
                 </div>
               </div>
 
-              {/* Action Buttons: WhatsApp & Print */}
-              <div className="flex flex-col sm:flex-row items-center gap-2">
-                <Button
+              {/* Sub-Tabs: Fast Actions */}
+              <div className="grid grid-cols-3 rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-black">
+                <button
                   type="button"
-                  onClick={handleWhatsAppShare}
-                  className="w-full sm:flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-10 shadow-sm cursor-pointer"
+                  onClick={() => setActiveCustomerTab("overview")}
+                  className={`rounded-lg py-2 transition cursor-pointer text-center ${
+                    activeCustomerTab === "overview"
+                      ? "bg-white text-blue-900 shadow-sm font-black"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
                 >
-                  <MessageCircle className="ml-1.5 h-4 w-4" />
-                  إرسال كشف الحساب عبر الواتساب للعميل
-                </Button>
-
-                <Button
+                  📋 كشف الحساب
+                </button>
+                <button
                   type="button"
-                  onClick={handlePrintStatement}
-                  className="w-full sm:flex-1 bg-[#07346d] hover:bg-[#052854] text-white font-black text-xs h-10 shadow-sm cursor-pointer"
+                  onClick={() => setActiveCustomerTab("deposit")}
+                  className={`rounded-lg py-2 transition cursor-pointer text-center ${
+                    activeCustomerTab === "deposit"
+                      ? "bg-emerald-600 text-white shadow-sm font-black"
+                      : "text-emerald-800 hover:bg-emerald-50"
+                  }`}
                 >
-                  <Printer className="ml-1.5 h-4 w-4" />
-                  طباعة / كشف رسمي PDF بالشعار
-                </Button>
+                  💰 إيداع رصيد
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCustomerTab("receipt");
+                    setReceiptAmount(
+                      Number(currentSelected.balanceOwed || 0) > 0 ? String(currentSelected.balanceOwed) : ""
+                    );
+                  }}
+                  className={`rounded-lg py-2 transition cursor-pointer text-center ${
+                    activeCustomerTab === "receipt"
+                      ? "bg-blue-700 text-white shadow-sm font-black"
+                      : "text-blue-800 hover:bg-blue-50"
+                  }`}
+                >
+                  🧾 سند قبض (سداد)
+                </button>
               </div>
 
-              {/* Vouchers Table */}
-              <div>
-                <h4 className="text-xs font-black text-slate-800 mb-2">سجل السندات والعمليات ({customerStatement.vouchers.length}):</h4>
-                {customerStatement.vouchers.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
-                    لا توجد سندات إيداع أو قبض مسجلة بعد لهذا العميل.
+              {/* 1. View: Deposit Form */}
+              {activeCustomerTab === "deposit" && (
+                <form
+                  onSubmit={handleConfirmDeposit}
+                  className="rounded-2xl border border-emerald-200 bg-emerald-50/30 p-4 space-y-3 animate-in fade-in"
+                >
+                  <div className="flex items-center justify-between border-b border-emerald-200/60 pb-2">
+                    <span className="text-xs font-black text-emerald-950 flex items-center gap-1.5">
+                      <DollarSign className="h-4 w-4 text-emerald-600" /> إيداع رصيد جديد في محفظة العميل
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveCustomerTab("overview")}
+                      className="text-[11px] font-bold text-slate-500 hover:text-slate-800"
+                    >
+                      إلغاء
+                    </button>
                   </div>
-                ) : (
-                  <div className="space-y-2 max-h-[40vh] overflow-y-auto pr-1">
-                    {customerStatement.vouchers.map((v: any) => (
-                      <div
-                        key={v.id}
-                        className={`rounded-xl border p-2.5 text-xs flex items-center justify-between transition ${
-                          v.type === "deposit"
-                            ? "border-blue-200 bg-blue-50/30"
-                            : "border-emerald-200 bg-emerald-50/30"
-                        }`}
+
+                  <div>
+                    <label className="block text-xs font-black text-slate-800 mb-1">
+                      المبلغ المراد إيداعه (ريال يمني) <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Input
+                        type="number"
+                        min="50"
+                        step="50"
+                        required
+                        value={depositAmount}
+                        onChange={(e) => setDepositAmount(e.target.value)}
+                        placeholder="أدخل المبلغ (مثال: 10000)"
+                        className="font-black text-slate-900 pr-9 text-base h-11 bg-white"
+                      />
+                      <DollarSign className="absolute right-2.5 top-3 h-4 w-4 text-slate-400" />
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {quickAmounts.map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => setDepositAmount(q)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-black transition cursor-pointer ${
+                            depositAmount === q
+                              ? "border-emerald-500 bg-emerald-50 text-emerald-900 shadow-xs"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                          }`}
+                        >
+                          {Number(q).toLocaleString("ar-YE")} ر.ي
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-black text-slate-800 mb-1">طريقة الإيداع</label>
+                    <select
+                      value={depositMethod}
+                      onChange={(e) => setDepositMethod(e.target.value)}
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-900 outline-none"
+                    >
+                      <option value="تسليم نقداً / كاش مباشر">💵 تسليم نقداً / كاش مباشر</option>
+                      {activePaymentMethods.map((pm) => (
+                        <option key={pm.id} value={`${pm.name} (${pm.accountNumber})`}>
+                          {pm.icon || "🏦"} {pm.name} - {pm.accountNumber}
+                        </option>
+                      ))}
+                      <option value="حساب آجل / بانتظار السداد">⏳ حساب آجل / بانتظار السداد</option>
+                      <option value="حوالة صرافة / أخرى">📄 حوالة صرافة / أخرى</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-black text-slate-800 mb-1">بيان العملية أو ملاحظة (اختياري)</label>
+                    <Input
+                      value={depositNotes}
+                      onChange={(e) => setDepositNotes(e.target.value)}
+                      placeholder="مثال: رصيد بانتظار السداد / إيداع كاش الصعيد"
+                      className="text-xs font-bold h-9 bg-white"
+                    />
+                  </div>
+
+                  <Button
+                    type="submit"
+                    disabled={directDepositMutation.isPending || !depositAmount}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-10 shadow-sm cursor-pointer"
+                  >
+                    <CheckCircle2 className="ml-1.5 h-4 w-4" />
+                    {directDepositMutation.isPending ? "جارٍ الإيداع…" : "تأكيد إيداع الرصيد فوراً"}
+                  </Button>
+                </form>
+              )}
+
+              {/* 2. View: Receipt Voucher Form */}
+              {activeCustomerTab === "receipt" && (
+                <form
+                  onSubmit={handleConfirmReceipt}
+                  className="rounded-2xl border border-blue-200 bg-blue-50/30 p-4 space-y-3 animate-in fade-in"
+                >
+                  <div className="flex items-center justify-between border-b border-blue-200/60 pb-2">
+                    <span className="text-xs font-black text-blue-950 flex items-center gap-1.5">
+                      <Receipt className="h-4 w-4 text-blue-600" /> تسجيل سند قبض وسداد لتصفير الحساب
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveCustomerTab("overview")}
+                      className="text-[11px] font-bold text-slate-500 hover:text-slate-800"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-black text-slate-800">
+                        مبلغ السداد المقبوض (ريال يمني) <span className="text-rose-600">*</span>
+                      </label>
+                      {Number(currentSelected.balanceOwed || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setReceiptAmount(String(currentSelected.balanceOwed))}
+                          className="text-[11px] font-black text-blue-700 underline cursor-pointer"
+                        >
+                          سداد كامل الحساب ({Number(currentSelected.balanceOwed).toLocaleString("ar-YE")} ر.ي)
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Input
+                        type="number"
+                        min="1"
+                        step="50"
+                        required
+                        value={receiptAmount}
+                        onChange={(e) => setReceiptAmount(e.target.value)}
+                        placeholder="أدخل مبلغ السداد"
+                        className="font-black text-slate-900 pr-9 text-base h-11 bg-white"
+                      />
+                      <Receipt className="absolute right-2.5 top-3 h-4 w-4 text-slate-400" />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-black text-slate-800 mb-1">طريقة القبض</label>
+                      <select
+                        value={receiptMethod}
+                        onChange={(e) => setReceiptMethod(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-900 outline-none"
                       >
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`rounded-lg p-1.5 ${
-                              v.type === "deposit" ? "bg-blue-100 text-blue-700" : "bg-emerald-100 text-emerald-700"
+                        <option value="تسليم نقداً / كاش مباشر">💵 تسليم كاش مباشر</option>
+                        <option value="بنك الشمول">🏦 بنك الشمول</option>
+                        <option value="بنك القطيبي">🏦 بنك القطيبي</option>
+                        <option value="الكريمي / النجم">📄 الكريمي / النجم</option>
+                        <option value="أخرى">أخرى</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-black text-slate-800 mb-1">رقم السند/الحوالة</label>
+                      <Input
+                        value={receiptRefNumber}
+                        onChange={(e) => setReceiptRefNumber(e.target.value)}
+                        placeholder="رقم السند إن وجد"
+                        className="text-xs font-bold h-10 bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-black text-slate-800 mb-1">بيان السند (اختياري)</label>
+                    <Input
+                      value={receiptNotes}
+                      onChange={(e) => setReceiptNotes(e.target.value)}
+                      placeholder="مثال: سداد حساب كامل / دفعة كاش"
+                      className="text-xs font-bold h-9 bg-white"
+                    />
+                  </div>
+
+                  <Button
+                    type="submit"
+                    disabled={receiptVoucherMutation.isPending || !receiptAmount}
+                    className="w-full bg-blue-700 hover:bg-blue-800 text-white font-black text-xs h-10 shadow-sm cursor-pointer"
+                  >
+                    <CheckCircle2 className="ml-1.5 h-4 w-4" />
+                    {receiptVoucherMutation.isPending ? "جارٍ تسجيل السند…" : "تأكيد سند القبض وتصفير الحساب"}
+                  </Button>
+                </form>
+              )}
+
+              {/* 3. View: Statement Overview & History */}
+              {activeCustomerTab === "overview" && (
+                <div className="space-y-3.5">
+                  {/* Share & Print Action Bar */}
+                  <div className="flex flex-col sm:flex-row items-center gap-2">
+                    <Button
+                      type="button"
+                      onClick={handleWhatsAppShare}
+                      disabled={isLoadingStatement || !customerStatement}
+                      className="w-full sm:flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-9 shadow-xs cursor-pointer active:scale-95"
+                    >
+                      <MessageCircle className="ml-1.5 h-4 w-4" />
+                      إرسال كشف الحساب عبر الواتساب
+                    </Button>
+
+                    <Button
+                      type="button"
+                      onClick={handlePrintStatement}
+                      disabled={isLoadingStatement || !customerStatement}
+                      className="w-full sm:flex-1 bg-[#07346d] hover:bg-[#052854] text-white font-black text-xs h-9 shadow-xs cursor-pointer active:scale-95"
+                    >
+                      <Printer className="ml-1.5 h-4 w-4" />
+                      طباعة / كشف رسمي PDF بالشعار
+                    </Button>
+                  </div>
+
+                  {/* Vouchers History List */}
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-black text-slate-800">
+                        سجل العمليات والسندات ({customerStatement?.vouchers.length || 0}):
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void refetchStatement()}
+                        className="text-[11px] font-bold text-blue-700 hover:underline flex items-center gap-1"
+                      >
+                        <RefreshCw className="h-3 w-3" /> تحديث السجل
+                      </button>
+                    </div>
+
+                    {isLoadingStatement ? (
+                      <div className="py-8 text-center text-xs text-slate-500 font-bold">
+                        <RefreshCw className="h-5 w-5 animate-spin mx-auto mb-1 text-blue-600" />
+                        جارٍ تحميل حركة السندات…
+                      </div>
+                    ) : customerStatement && customerStatement.vouchers.length > 0 ? (
+                      <div className="space-y-2 max-h-[38vh] overflow-y-auto pr-0.5">
+                        {customerStatement.vouchers.map((v: any) => (
+                          <div
+                            key={v.id}
+                            className={`rounded-xl border p-2.5 text-xs flex items-center justify-between transition ${
+                              v.type === "deposit"
+                                ? "border-blue-200 bg-blue-50/40"
+                                : "border-emerald-200 bg-emerald-50/40"
                             }`}
                           >
-                            {v.type === "deposit" ? (
-                              <ArrowDownLeft className="h-4 w-4" />
-                            ) : (
-                              <ArrowUpRight className="h-4 w-4" />
-                            )}
-                          </span>
-                          <div>
                             <div className="flex items-center gap-2">
-                              <span className="font-black text-slate-900">
-                                {v.type === "deposit" ? "إيداع رصيد (صرف)" : "سند قبض (سداد)"}
+                              <span
+                                className={`rounded-lg p-1.5 ${
+                                  v.type === "deposit" ? "bg-blue-100 text-blue-700" : "bg-emerald-100 text-emerald-700"
+                                }`}
+                              >
+                                {v.type === "deposit" ? (
+                                  <ArrowDownLeft className="h-4 w-4" />
+                                ) : (
+                                  <ArrowUpRight className="h-4 w-4" />
+                                )}
                               </span>
-                              <code className="text-[10px] bg-white border border-slate-200 px-1.5 py-0.2 rounded font-mono text-slate-600">
-                                {v.voucherNumber}
-                              </code>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-black text-slate-900">
+                                    {v.type === "deposit" ? "إيداع رصيد (صرف)" : "سند قبض (سداد)"}
+                                  </span>
+                                  <code className="text-[10px] bg-white border border-slate-200 px-1 py-0.2 rounded font-mono text-slate-600">
+                                    {v.voucherNumber}
+                                  </code>
+                                </div>
+                                <p className="text-[11px] text-slate-500 mt-0.5">
+                                  {v.paymentMethod || "نقداً"} {v.referenceNumber ? `(سند #${v.referenceNumber})` : ""} - {new Date(v.createdAt).toLocaleString("ar-YE")}
+                                </p>
+                                {v.notes && <p className="text-[11px] text-slate-600 font-medium mt-0.5">💡 {v.notes}</p>}
+                              </div>
                             </div>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              {v.paymentMethod || "نقداً"} {v.referenceNumber ? `(سند #${v.referenceNumber})` : ""} - {new Date(v.createdAt).toLocaleString("ar-YE")}
-                            </p>
-                            {v.notes && <p className="text-[11px] text-slate-600 font-medium mt-0.5">💡 {v.notes}</p>}
+
+                            <div className="text-left font-mono font-black text-sm">
+                              <span className={v.type === "deposit" ? "text-blue-800" : "text-emerald-700"}>
+                                {v.type === "deposit" ? "+" : "-"}{parseFloat(v.amount).toLocaleString("ar-YE")} ر.ي
+                              </span>
+                            </div>
                           </div>
-                        </div>
-
-                        <div className="text-left font-mono font-black text-sm">
-                          <span className={v.type === "deposit" ? "text-blue-800" : "text-emerald-700"}>
-                            {v.type === "deposit" ? "+" : "-"}{parseFloat(v.amount).toLocaleString("ar-YE")} ر.ي
-                          </span>
-                        </div>
+                        ))}
                       </div>
-                    ))}
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                        لا توجد سندات إيداع أو قبض مسجلة بعد لهذا العميل.
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            </div>
-          ) : null}
+                </div>
+              )}
 
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setStatementUserId(null)}
-              className="text-xs font-bold"
-            >
-              إغلاق
-            </Button>
-          </DialogFooter>
+              {/* Bottom: Administrative Actions (حظر / إزالة) */}
+              {currentSelected.role !== "admin" && (
+                <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-xs">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleToggleBlock(currentSelected.id, currentSelected.status || "active", currentSelected.name)}
+                    disabled={blockMutation.isPending}
+                    className={`h-8 px-2.5 text-xs font-bold ${
+                      currentSelected.status === "blocked"
+                        ? "border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                        : "border-amber-300 text-amber-800 hover:bg-amber-50"
+                    }`}
+                  >
+                    {currentSelected.status === "blocked" ? (
+                      <>
+                        <CheckCircle className="ml-1 h-3.5 w-3.5 text-emerald-600" /> فك الحظر عن العميل
+                      </>
+                    ) : (
+                      <>
+                        <Ban className="ml-1 h-3.5 w-3.5 text-amber-600" /> حظر حساب العميل
+                      </>
+                    )}
+                  </Button>
+
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleDelete(currentSelected.id, currentSelected.name)}
+                    disabled={deleteMutation.isPending}
+                    className="h-8 px-2.5 text-xs font-bold border-rose-200 text-rose-700 hover:bg-rose-50"
+                  >
+                    <Trash2 className="ml-1 h-3.5 w-3.5 text-rose-600" /> إزالة العميل نهائياً
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
-      {/* 4. Modal: Create New Customer Account */}
+      {/* ============================================================== */}
+      {/* Modal: Create New Customer Account (فتح حساب جديد لعميل)       */}
+      {/* ============================================================== */}
       <Dialog open={createCustomerOpen} onOpenChange={setCreateCustomerOpen}>
         <DialogContent dir="rtl" className="max-w-md p-5 sm:p-6">
           <DialogHeader>
