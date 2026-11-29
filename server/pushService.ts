@@ -6,13 +6,19 @@ import {
   removePushSubscription,
 } from "./db";
 
+const DEFAULT_VAPID_PUBLIC_KEY =
+  "BOlR7HJrJegTq7jrLmQZe9W652F14MlD9oH4R644X-h5IBdIB7YZ6vIuzTDd3fDNX5O5U8O4UAOPch4eYfjDxbc";
+const DEFAULT_VAPID_PRIVATE_KEY =
+  "AzBPvqAwXfruS8hFYDGzWBup6764XhhhStceAlHjk2U";
+const DEFAULT_VAPID_SUBJECT = "mailto:admin@al-shamel.com";
+
 let vapidConfigured = false;
 
 function ensureVapidConfig(): boolean {
   if (vapidConfigured) return true;
-  const publicKey = process.env.VAPID_PUBLIC_KEY;
-  const privateKey = process.env.VAPID_PRIVATE_KEY;
-  const subject = process.env.VAPID_SUBJECT || "mailto:admin@al-shamel.com";
+  const publicKey = process.env.VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY;
+  const privateKey = process.env.VAPID_PRIVATE_KEY || DEFAULT_VAPID_PRIVATE_KEY;
+  const subject = process.env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT;
 
   if (publicKey && privateKey) {
     try {
@@ -38,7 +44,7 @@ export interface PushPayload {
 }
 
 export function getVapidPublicKey(): string {
-  return process.env.VAPID_PUBLIC_KEY || "";
+  return process.env.VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY;
 }
 
 export async function sendPushToSubscription(
