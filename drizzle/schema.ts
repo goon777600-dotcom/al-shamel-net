@@ -206,3 +206,20 @@ export const paymentMethods = mysqlTable("payment_methods", {
 
 export type PaymentMethod = typeof paymentMethods.$inferSelect;
 export type InsertPaymentMethod = typeof paymentMethods.$inferInsert;
+
+// Customer financial vouchers (Direct Deposit & Receipt Vouchers)
+export const customerVouchers = mysqlTable("customer_vouchers", {
+  id: int("id").autoincrement().primaryKey(),
+  voucherNumber: varchar("voucherNumber", { length: 50 }).notNull().unique(),
+  userId: int("userId").notNull(),
+  type: mysqlEnum("type", ["deposit", "receipt"]).notNull(),
+  amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
+  paymentMethod: varchar("paymentMethod", { length: 100 }).default("نقداً").notNull(),
+  referenceNumber: varchar("referenceNumber", { length: 100 }),
+  notes: text("notes"),
+  createdByAdminId: int("createdByAdminId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type CustomerVoucher = typeof customerVouchers.$inferSelect;
+export type InsertCustomerVoucher = typeof customerVouchers.$inferInsert;

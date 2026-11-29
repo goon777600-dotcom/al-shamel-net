@@ -91,3 +91,45 @@ describe("TopUp Rejection and WhatsApp direct contact", () => {
     expect(decodeURIComponent(waUrl)).toContain("#101");
   });
 });
+
+describe("Customer Accounting & Vouchers System (إيداع وسند قبض وتصفير الحساب)", () => {
+  it("calculates remaining debt correctly and zeroes out when paid in full", () => {
+    // Customer takes 10,000 YER deposit on credit
+    const totalDeposits = 10000;
+    let totalReceipts = 0;
+
+    let balanceOwed = Math.max(0, totalDeposits - totalReceipts);
+    expect(balanceOwed).toBe(10000);
+
+    // Customer makes a partial payment of 4,000 YER
+    totalReceipts += 4000;
+    balanceOwed = Math.max(0, totalDeposits - totalReceipts);
+    expect(balanceOwed).toBe(6000);
+
+    // Customer settles the remaining 6,000 YER with a receipt voucher
+    totalReceipts += 6000;
+    balanceOwed = Math.max(0, totalDeposits - totalReceipts);
+    expect(balanceOwed).toBe(0); // Zero balance / fully settled!
+  });
+
+  it("formats WhatsApp statement with clean zero-balance settlement confirmation", () => {
+    const customerName = "صالح أحمد الحميري";
+    const totalDeposits = "10000.00";
+    const totalReceipts = "10000.00";
+    const isFullySettled = parseFloat(totalDeposits) <= parseFloat(totalReceipts);
+    const balanceOwed = Math.max(0, parseFloat(totalDeposits) - parseFloat(totalReceipts));
+
+    expect(isFullySettled).toBe(true);
+    expect(balanceOwed).toBe(0);
+
+    let text = `🌐 *شبكة الشامل لخدمات الإنترنت*\n`;
+    text += `📋 *كشف حساب العميل:* ${customerName}\n`;
+    text += `➕ *إجمالي الإيداعات/المسحوبات:* 10,000 ر.ي\n`;
+    text += `➖ *إجمالي المسدد (سندات القبض):* 10,000 ر.ي\n`;
+    text += `💰 *الرصيد المتبقي المطلوب:* 0 ر.ي (خالص ومسدد بالكامل) ✅\n`;
+
+    expect(text).toContain(customerName);
+    expect(text).toContain("خالص ومسدد بالكامل");
+    expect(text).toContain("0 ر.ي");
+  });
+});

@@ -49,6 +49,10 @@ import {
   getAllUsersForAdmin,
   deleteUserFromAdmin,
   toggleUserBlockStatus,
+  createCustomerDirectDeposit,
+  createCustomerReceiptVoucher,
+  getCustomerFinancialStatement,
+  createCustomerAccountFromAdmin,
   getAllActivePaymentMethods,
   getAllPaymentMethodsForAdmin,
   createPaymentMethod,
@@ -790,6 +794,59 @@ export const appRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         return await toggleUserBlockStatus(input.userId, input.status, ctx.user.id);
+      }),
+    directDeposit: adminProcedure
+      .input(
+        z.object({
+          userId: z.number().int().positive(),
+          amount: z.number().positive(),
+          paymentMethod: z.string().optional(),
+          notes: z.string().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        return await createCustomerDirectDeposit({
+          ...input,
+          adminId: ctx.user.id,
+        });
+      }),
+    receiptVoucher: adminProcedure
+      .input(
+        z.object({
+          userId: z.number().int().positive(),
+          amount: z.number().positive(),
+          paymentMethod: z.string().optional(),
+          referenceNumber: z.string().optional(),
+          notes: z.string().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        return await createCustomerReceiptVoucher({
+          ...input,
+          adminId: ctx.user.id,
+        });
+      }),
+    getStatement: adminProcedure
+      .input(z.object({ userId: z.number().int().positive() }))
+      .query(async ({ input }) => {
+        return await getCustomerFinancialStatement(input.userId);
+      }),
+    createAccount: adminProcedure
+      .input(
+        z.object({
+          name: z.string().min(3, "الاسم مطلوب (3 أحرف على الأقل)"),
+          phone: z.string().min(6, "رقم الهاتف مطلوب"),
+          password: z.string().optional(),
+          initialDeposit: z.number().nonnegative().optional(),
+          paymentMethod: z.string().optional(),
+          notes: z.string().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        return await createCustomerAccountFromAdmin({
+          ...input,
+          adminId: ctx.user.id,
+        });
       }),
   }),
 

@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, or, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, or, sum, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { ENV } from './_core/env';
 import {
@@ -24,6 +24,9 @@ import {
   paymentMethods,
   PaymentMethod,
   InsertPaymentMethod,
+  customerVouchers,
+  CustomerVoucher,
+  InsertCustomerVoucher,
 } from "../drizzle/schema";
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -1014,11 +1017,29 @@ export async function getAllUsersForAdmin() {
       .from(purchases)
       .where(eq(purchases.userId, u.id));
 
+    // Calculate vouchers summary (Deposits vs Receipts)
+    const [voucherSummary] = await db
+      .select({
+        totalDeposits: sum(sql`CASE WHEN ${customerVouchers.type} = 'deposit' THEN ${customerVouchers.amount} ELSE 0 END`),
+        totalReceipts: sum(sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`),
+        vouchersCount: count(),
+      })
+      .from(customerVouchers)
+      .where(eq(customerVouchers.userId, u.id));
+
+    const totalDep = parseFloat(voucherSummary?.totalDeposits?.toString() || "0");
+    const totalRec = parseFloat(voucherSummary?.totalReceipts?.toString() || "0");
+    const balanceOwed = Math.max(0, totalDep - totalRec);
+
     userList.push({
       ...u,
       balance: w?.balance || "0.00",
       totalSpent: w?.totalSpent || "0.00",
       totalPurchases: purchaseCount?.count || 0,
+      totalDeposited: totalDep.toFixed(2),
+      totalReceipted: totalRec.toFixed(2),
+      balanceOwed: balanceOwed.toFixed(2),
+      hasVouchers: Number(voucherSummary?.vouchersCount || 0) > 0,
     });
   }
 
@@ -1043,6 +1064,7 @@ export async function deleteUserFromAdmin(userId: number, adminId: number) {
   await db.delete(wallets).where(eq(wallets.userId, userId));
   await db.delete(topUpRequests).where(eq(topUpRequests.userId, userId));
   await db.delete(notifications).where(eq(notifications.userId, userId));
+  await db.delete(customerVouchers).where(eq(customerVouchers.userId, userId));
   await db.delete(users).where(eq(users.id, userId));
 
   // Log notification to admin
@@ -1194,6 +1216,276 @@ export async function deletePaymentMethod(id: number) {
 
   await db.delete(paymentMethods).where(eq(paymentMethods.id, id));
   return { success: true };
+}
+
+// ==========================================
+// Customer Financial Vouchers & Accounting
+// ==========================================
+
+export async function createCustomerDirectDeposit(input: {
+  userId: number;
+  amount: number;
+  paymentMethod?: string;
+  notes?: string;
+  adminId: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("قاعدة البيانات غير متاحة");
+
+  const [user] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
+  if (!user) throw new Error("العميل غير موجود");
+
+  const amountNum = input.amount;
+  if (isNaN(amountNum) || amountNum <= 0) {
+    throw new Error("يرجى إدخال مبلغ إيداع صحيح أكبر من صفر");
+  }
+
+  const wallet = await getOrCreateWallet(input.userId);
+  if (!wallet) throw new Error("تعذر الوصول إلى محفظة العميل");
+
+  const currentBalance = parseFloat(wallet.balance);
+  const newBalance = (currentBalance + amountNum).toFixed(2);
+
+  const voucherNumber = `DEP-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`;
+  const method = input.paymentMethod || "نقداً / إيداع مباشر";
+
+  // 1. Insert into customerVouchers
+  await db.insert(customerVouchers).values({
+    voucherNumber,
+    userId: input.userId,
+    type: "deposit",
+    amount: amountNum.toFixed(2),
+    paymentMethod: method,
+    notes: input.notes || "إيداع رصيد مباشر من الإدارة",
+    createdByAdminId: input.adminId,
+  });
+
+  // 2. Update wallet balance
+  await updateWalletBalance(input.userId, newBalance);
+
+  // 3. Record transaction
+  await createTransaction({
+    userId: input.userId,
+    type: "topup",
+    amount: amountNum.toFixed(2),
+    description: `إيداع رصيد مباشر من الإدارة (${voucherNumber})${input.notes ? ` - ${input.notes}` : ""}`,
+    balanceBefore: wallet.balance,
+    balanceAfter: newBalance,
+  });
+
+  // 4. Record approved top-up request so treasury tracks it
+  await db.insert(topUpRequests).values({
+    userId: input.userId,
+    amount: amountNum.toFixed(2),
+    method,
+    senderName: "إيداع مباشر (الإدارة)",
+    notes: input.notes || "إيداع مباشر من لوحة التحكم",
+    status: "approved",
+    adminNotes: `سند إيداع رقم ${voucherNumber}`,
+    reviewedAt: new Date(),
+    reviewedByAdminId: input.adminId,
+  });
+
+  // 5. Notify customer
+  await createNotification({
+    userId: input.userId,
+    type: "topup_request",
+    title: "💰 تم إيداع رصيد في محفظتك",
+    content: `تم إيداع مبلغ ${amountNum.toLocaleString("ar-YE")} ر.ي في محفظتك بنجاح بواسطة الإدارة (سند رقم: ${voucherNumber}).`,
+    data: JSON.stringify({ voucherNumber, amount: amountNum, type: "deposit" }),
+  });
+
+  return {
+    success: true,
+    voucherNumber,
+    newBalance,
+    amount: amountNum,
+    userName: user.name,
+    userPhone: user.email,
+  };
+}
+
+export async function createCustomerReceiptVoucher(input: {
+  userId: number;
+  amount: number;
+  paymentMethod?: string;
+  referenceNumber?: string;
+  notes?: string;
+  adminId: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("قاعدة البيانات غير متاحة");
+
+  const [user] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
+  if (!user) throw new Error("العميل غير موجود");
+
+  const amountNum = input.amount;
+  if (isNaN(amountNum) || amountNum <= 0) {
+    throw new Error("يرجى إدخال مبلغ سداد صحيح أكبر من صفر");
+  }
+
+  const voucherNumber = `REC-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`;
+  const method = input.paymentMethod || "نقداً / سداد مباشر";
+
+  // 1. Insert into customerVouchers
+  await db.insert(customerVouchers).values({
+    voucherNumber,
+    userId: input.userId,
+    type: "receipt",
+    amount: amountNum.toFixed(2),
+    paymentMethod: method,
+    referenceNumber: input.referenceNumber || null,
+    notes: input.notes || "سند قبض / سداد حساب",
+    createdByAdminId: input.adminId,
+  });
+
+  // 2. Notify customer
+  await createNotification({
+    userId: input.userId,
+    type: "system",
+    title: "🧾 سند قبض رسمي (إثبات سداد)",
+    content: `تم استلام سدادكم بمبلغ ${amountNum.toLocaleString("ar-YE")} ر.ي بنجاح بموجب سند قبض رقم (${voucherNumber}). شكراً لكم.`,
+    data: JSON.stringify({ voucherNumber, amount: amountNum, type: "receipt" }),
+  });
+
+  // Calculate new balance owed after this receipt
+  const [summary] = await db
+    .select({
+      totalDeposits: sum(sql`CASE WHEN ${customerVouchers.type} = 'deposit' THEN ${customerVouchers.amount} ELSE 0 END`),
+      totalReceipts: sum(sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`),
+    })
+    .from(customerVouchers)
+    .where(eq(customerVouchers.userId, input.userId));
+
+  const totalDep = parseFloat(summary?.totalDeposits?.toString() || "0");
+  const totalRec = parseFloat(summary?.totalReceipts?.toString() || "0");
+  const remainingOwed = Math.max(0, totalDep - totalRec);
+
+  return {
+    success: true,
+    voucherNumber,
+    amount: amountNum,
+    remainingOwed,
+    isFullyPaid: remainingOwed === 0,
+    userName: user.name,
+    userPhone: user.email,
+  };
+}
+
+export async function getCustomerFinancialStatement(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("قاعدة البيانات غير متاحة");
+
+  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!user) throw new Error("العميل غير موجود");
+
+  const wallet = await getOrCreateWallet(userId);
+
+  const vouchers = await db
+    .select()
+    .from(customerVouchers)
+    .where(eq(customerVouchers.userId, userId))
+    .orderBy(desc(customerVouchers.createdAt));
+
+  let totalDeposits = 0;
+  let totalReceipts = 0;
+
+  for (const v of vouchers) {
+    const val = parseFloat(v.amount);
+    if (v.type === "deposit") {
+      totalDeposits += val;
+    } else if (v.type === "receipt") {
+      totalReceipts += val;
+    }
+  }
+
+  const balanceOwed = Math.max(0, totalDeposits - totalReceipts);
+
+  return {
+    user: {
+      id: user.id,
+      name: user.name,
+      phone: user.email,
+      createdAt: user.createdAt,
+    },
+    walletBalance: wallet?.balance || "0.00",
+    totalDeposits: totalDeposits.toFixed(2),
+    totalReceipts: totalReceipts.toFixed(2),
+    balanceOwed: balanceOwed.toFixed(2),
+    isFullySettled: balanceOwed === 0,
+    vouchers: vouchers.map((v) => ({
+      ...v,
+      amountFormatted: parseFloat(v.amount).toLocaleString("ar-YE"),
+    })),
+  };
+}
+
+export async function createCustomerAccountFromAdmin(input: {
+  name: string;
+  phone: string;
+  password?: string;
+  initialDeposit?: number;
+  paymentMethod?: string;
+  notes?: string;
+  adminId: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("قاعدة البيانات غير متاحة");
+
+  const cleanName = input.name.trim();
+  if (cleanName.length < 3) throw new Error("يرجى إدخال اسم العميل كاملاً (3 أحرف على الأقل)");
+
+  const cleanPhone = normalizeIdentifier(input.phone);
+  if (!cleanPhone || cleanPhone.length < 6) throw new Error("يرجى إدخال رقم هاتف صحيح");
+
+  // Check duplicate phone or name
+  const existingUsers = await db.select().from(users);
+  const normalizedTargetName = normalizeArabicName(cleanName);
+
+  for (const u of existingUsers) {
+    if (u.email && normalizeIdentifier(u.email) === cleanPhone) {
+      throw new Error(`رقم الهاتف (${cleanPhone}) مسجل مسبقاً للعميل (${u.name || "مستخدم"}).`);
+    }
+    if (u.name && normalizeArabicName(u.name) === normalizedTargetName) {
+      throw new Error(`الاسم (${cleanName}) مسجل مسبقاً بنفس الاسم بالكامل. يرجى إضافة تفريق (مثل اسم العائلة أو اللقب).`);
+    }
+  }
+
+  const pwd = input.password && input.password.trim().length >= 4 ? input.password.trim() : "123456";
+  const openId = `admin_created_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+
+  await db.insert(users).values({
+    openId,
+    name: cleanName,
+    email: cleanPhone,
+    password: pwd,
+    role: "user",
+    status: "active",
+    loginMethod: "admin_manual",
+  });
+
+  const [newUser] = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
+  if (!newUser) throw new Error("تعذر إنشاء حساب العميل");
+
+  await getOrCreateWallet(newUser.id);
+
+  let initialVoucher = null;
+  if (input.initialDeposit && input.initialDeposit > 0) {
+    initialVoucher = await createCustomerDirectDeposit({
+      userId: newUser.id,
+      amount: input.initialDeposit,
+      paymentMethod: input.paymentMethod || "نقداً / إيداع افتتاحي",
+      notes: input.notes || "إيداع افتتاحي عند فتح الحساب",
+      adminId: input.adminId,
+    });
+  }
+
+  return {
+    success: true,
+    user: newUser,
+    initialVoucher,
+    message: `تم فتح الحساب بنجاح للعميل (${cleanName})${input.initialDeposit ? ` وتم إيداع ${input.initialDeposit} ر.ي في محفظته فوراً.` : "."}`,
+  };
 }
 
 
