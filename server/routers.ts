@@ -736,14 +736,15 @@ export const appRouter = router({
           });
 
           // Send push notification to admin lockscreen
+          const reqId = (result as any)?.[0]?.insertId || (result as any)?.insertId || Date.now();
           const { notifyAdminsPush } = await import("./pushService");
           notifyAdminsPush({
             title: "💰 طلب شحن محفظة جديد",
             body: `العميل (${ctx.user.name || "عميل"}) يطلب شحن ${input.amount} ر.ي عبر ${input.method}`,
             url: "/admin",
-            tag: `topup-req-${topUpRequest.id}`,
+            tag: `topup-req-${reqId}`,
             data: {
-              requestId: topUpRequest.id,
+              requestId: reqId,
               userId: ctx.user.id,
               amount: input.amount,
               method: input.method,
