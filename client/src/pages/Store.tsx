@@ -12,6 +12,7 @@ import LoginCard from "@/components/LoginCard";
 import AnnouncementHero from "@/components/AnnouncementHero";
 import UserManagerSettings from "@/components/UserManagerSettings";
 import InstallPwaBanner from "@/components/InstallPwaBanner";
+import PushNotificationBanner from "@/components/PushNotificationBanner";
 
 type PackageSize = "small" | "medium" | "large" | "huge";
 
@@ -328,6 +329,8 @@ export default function Store() {
                 </div>
               </Card>
             )}
+
+            {user && <PushNotificationBanner />}
 
             <Tabs id="packages-list" value={category} onValueChange={value => setCategory(value as "card" | "subscription")} className="mt-6 scroll-mt-4">
               <TabsList className="shamel-tabs grid w-full grid-cols-2 rounded-2xl p-1.5">
