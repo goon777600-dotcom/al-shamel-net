@@ -34,6 +34,7 @@ import {
   ChevronLeft,
   X,
   Sparkles,
+  Gift,
 } from "lucide-react";
 import { useState, useMemo } from "react";
 import { toast } from "sonner";
@@ -46,13 +47,17 @@ export default function AdminCustomersManager() {
   // Selected customer for the full profile modal
   const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
 
-  // Active sub-tab inside Customer Profile: "overview" | "deposit" | "receipt" | "statement"
-  const [activeCustomerTab, setActiveCustomerTab] = useState<"overview" | "deposit" | "receipt" | "statement">("overview");
+  // Active sub-tab inside Customer Profile: "overview" | "deposit" | "gift" | "receipt" | "statement"
+  const [activeCustomerTab, setActiveCustomerTab] = useState<"overview" | "deposit" | "gift" | "receipt" | "statement">("overview");
 
   // Deposit Form State
   const [depositAmount, setDepositAmount] = useState("");
   const [depositMethod, setDepositMethod] = useState("تسليم نقداً / كاش مباشر");
   const [depositNotes, setDepositNotes] = useState("");
+
+  // Free Gift Deposit Form State (Manual gift - zero impact on treasury or customer debt)
+  const [giftAmount, setGiftAmount] = useState("");
+  const [giftNotes, setGiftNotes] = useState("");
 
   // Receipt Form State
   const [receiptAmount, setReceiptAmount] = useState("");
@@ -132,6 +137,23 @@ export default function AdminCustomersManager() {
     },
   });
 
+  const freeGiftDepositMutation = trpc.usersAdmin.freeGiftDeposit.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        `🎁 تم إيداع هدية مجانية بمبلغ ${res.amount.toLocaleString("ar-YE")} ر.ي في محفظة (${res.userName || "العميل"}) بنجاح — دون التأثير على الصندوق أو كشف السداد!`
+      );
+      void utils.usersAdmin.list.invalidate();
+      void utils.admin.overview.invalidate();
+      void refetchStatement();
+      setGiftAmount("");
+      setGiftNotes("");
+      setActiveCustomerTab("overview");
+    },
+    onError: (err) => {
+      toast.error(err.message || "تعذر إيداع الهدية المجانية");
+    },
+  });
+
   const receiptVoucherMutation = trpc.usersAdmin.receiptVoucher.useMutation({
     onSuccess: (res) => {
       toast.success(
@@ -202,6 +224,21 @@ export default function AdminCustomersManager() {
       amount: num,
       paymentMethod: depositMethod,
       notes: depositNotes.trim() || undefined,
+    });
+  };
+
+  const handleConfirmGift = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentSelected) return;
+    const num = parseFloat(giftAmount);
+    if (isNaN(num) || num <= 0) {
+      toast.error("يرجى إدخال مبلغ هدية صحيح أكبر من صفر");
+      return;
+    }
+    freeGiftDepositMutation.mutate({
+      userId: currentSelected.id,
+      amount: num,
+      notes: giftNotes.trim() || undefined,
     });
   };
 
@@ -726,11 +763,11 @@ export default function AdminCustomersManager() {
               </div>
 
               {/* Sub-Tabs: Fast Actions */}
-              <div className="grid grid-cols-3 rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-black">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-black">
                 <button
                   type="button"
                   onClick={() => setActiveCustomerTab("overview")}
-                  className={`rounded-lg py-2 transition cursor-pointer text-center ${
+                  className={`rounded-lg py-2 px-1 transition cursor-pointer text-center ${
                     activeCustomerTab === "overview"
                       ? "bg-white text-blue-900 shadow-sm font-black"
                       : "text-slate-600 hover:text-slate-900"
@@ -741,7 +778,7 @@ export default function AdminCustomersManager() {
                 <button
                   type="button"
                   onClick={() => setActiveCustomerTab("deposit")}
-                  className={`rounded-lg py-2 transition cursor-pointer text-center ${
+                  className={`rounded-lg py-2 px-1 transition cursor-pointer text-center ${
                     activeCustomerTab === "deposit"
                       ? "bg-emerald-600 text-white shadow-sm font-black"
                       : "text-emerald-800 hover:bg-emerald-50"
@@ -751,21 +788,112 @@ export default function AdminCustomersManager() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveCustomerTab("gift")}
+                  className={`rounded-lg py-2 px-1 transition cursor-pointer text-center ${
+                    activeCustomerTab === "gift"
+                      ? "bg-purple-600 text-white shadow-sm font-black"
+                      : "text-purple-800 hover:bg-purple-50"
+                  }`}
+                >
+                  🎁 هدية مجانية
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setActiveCustomerTab("receipt");
                     setReceiptAmount(
                       Number(currentSelected.balanceOwed || 0) > 0 ? String(currentSelected.balanceOwed) : ""
                     );
                   }}
-                  className={`rounded-lg py-2 transition cursor-pointer text-center ${
+                  className={`rounded-lg py-2 px-1 transition cursor-pointer text-center ${
                     activeCustomerTab === "receipt"
                       ? "bg-blue-700 text-white shadow-sm font-black"
                       : "text-blue-800 hover:bg-blue-50"
                   }`}
                 >
-                  🧾 سند قبض (سداد)
+                  🧾 سند قبض
                 </button>
               </div>
+
+              {/* 1b. View: Free Gift Deposit Form (Manual Gift - Zero Treasury / Zero Debt Impact) */}
+              {activeCustomerTab === "gift" && (
+                <form
+                  onSubmit={handleConfirmGift}
+                  className="rounded-2xl border border-purple-200 bg-purple-50/40 p-4 space-y-3 animate-in fade-in"
+                >
+                  <div className="flex items-center justify-between border-b border-purple-200/70 pb-2">
+                    <span className="text-xs font-black text-purple-950 flex items-center gap-1.5">
+                      <Gift className="h-4 w-4 text-purple-600" /> إيداع هدية مجانية يدوية في محفظة العميل
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveCustomerTab("overview")}
+                      className="text-[11px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+
+                  <div className="rounded-xl border border-purple-200 bg-white/80 p-2.5 text-[11px] font-bold text-purple-900 leading-relaxed">
+                    🛡️ <span className="font-black">ملاحظة أمان المحاسبة:</span> هذا المبلغ يُضاف كهدية مجانية إلى محفظة العميل فقط — <span className="underline">لا يُحسب في الصندوق النقدي إطلاقاً</span> ولا يُسجّل كدَين في كشف حساب العميل.
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-black text-slate-800 mb-1">
+                      مبلغ الهدية المجانية (ريال يمني) <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Input
+                        type="number"
+                        min="1"
+                        step="any"
+                        required
+                        value={giftAmount}
+                        onChange={(e) => setGiftAmount(e.target.value)}
+                        placeholder="أدخل أي مبلغ تريده (مثال: 500 أو 1000 أو 5000)"
+                        className="font-black text-slate-900 pr-9 text-base h-11 bg-white"
+                      />
+                      <Gift className="absolute right-2.5 top-3 h-4 w-4 text-purple-500" />
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {["500", "1000", "2000", "5000", "10000"].map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => setGiftAmount(q)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-black transition cursor-pointer ${
+                            giftAmount === q
+                              ? "border-purple-600 bg-purple-600 text-white shadow-xs"
+                              : "border-purple-200 bg-white text-purple-900 hover:bg-purple-50"
+                          }`}
+                        >
+                          🎁 {Number(q).toLocaleString("ar-YE")} ر.ي
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-black text-slate-800 mb-1">سبب الهدية أو ملاحظة (اختياري)</label>
+                    <Input
+                      value={giftNotes}
+                      onChange={(e) => setGiftNotes(e.target.value)}
+                      placeholder="مثال: هدية ترحيبية لفتح حساب جديد"
+                      className="text-xs font-bold h-9 bg-white"
+                    />
+                  </div>
+
+                  <Button
+                    type="submit"
+                    disabled={freeGiftDepositMutation.isPending || !giftAmount}
+                    className="w-full bg-purple-600 hover:bg-purple-700 text-white font-black text-xs h-10 shadow-sm cursor-pointer active:scale-95 transition"
+                  >
+                    <Gift className="ml-1.5 h-4 w-4" />
+                    {freeGiftDepositMutation.isPending ? "جارٍ إضافة الهدية…" : "تأكيد إيداع الهدية المجانية فوراً 🎁"}
+                  </Button>
+                </form>
+              )}
 
               {/* 1. View: Deposit Form */}
               {activeCustomerTab === "deposit" && (

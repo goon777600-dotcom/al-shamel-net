@@ -50,6 +50,7 @@ import {
   deleteUserFromAdmin,
   toggleUserBlockStatus,
   createCustomerDirectDeposit,
+  createCustomerFreeGiftDeposit,
   createCustomerReceiptVoucher,
   getCustomerFinancialStatement,
   createCustomerAccountFromAdmin,
@@ -821,6 +822,20 @@ export const appRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         return await createCustomerDirectDeposit({
+          ...input,
+          adminId: ctx.user.id,
+        });
+      }),
+    freeGiftDeposit: adminProcedure
+      .input(
+        z.object({
+          userId: z.number().int().positive(),
+          amount: z.number().positive("يرجى إدخال مبلغ هدية صحيح أكبر من صفر"),
+          notes: z.string().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        return await createCustomerFreeGiftDeposit({
           ...input,
           adminId: ctx.user.id,
         });

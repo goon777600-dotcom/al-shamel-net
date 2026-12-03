@@ -1350,6 +1350,103 @@ export async function createCustomerDirectDeposit(input: {
   };
 }
 
+/**
+ * Manual free gift deposit by admin.
+ * Strictly adds balance to the customer's wallet ONLY:
+ * - Does NOT insert into top_up_requests (Treasury / Cashbox totals remain 100% untouched).
+ * - Does NOT insert into customer_vouchers (Customer debt / balanceOwed remains 100% untouched).
+ */
+export async function createCustomerFreeGiftDeposit(input: {
+  userId: number;
+  amount: number;
+  notes?: string;
+  adminId: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("قاعدة البيانات غير متاحة");
+
+  const [user] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
+  if (!user) throw new Error("العميل غير موجود");
+
+  const amountNum = input.amount;
+  if (isNaN(amountNum) || amountNum <= 0) {
+    throw new Error("يرجى إدخال مبلغ هدية صحيح أكبر من صفر");
+  }
+
+  const wallet = await getOrCreateWallet(input.userId);
+  if (!wallet) throw new Error("تعذر الوصول إلى محفظة العميل");
+
+  const currentBalance = parseFloat(wallet.balance);
+  const newBalance = (currentBalance + amountNum).toFixed(2);
+  const giftRef = `GIFT-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`;
+
+  // 1. Update customer wallet balance ONLY (zero effect on treasury or customer debt)
+  await updateWalletBalance(input.userId, newBalance);
+
+  // 2. Record wallet transaction for customer clarity
+  await createTransaction({
+    userId: input.userId,
+    type: "admin_adjustment",
+    amount: amountNum.toFixed(2),
+    description: `🎁 هدية رصيد مجاني من الإدارة (${giftRef})${input.notes ? ` - ${input.notes}` : ""}`,
+    balanceBefore: wallet.balance,
+    balanceAfter: newBalance,
+  });
+
+  // 3. Record immutable admin audit trail (no financial/treasury impact)
+  try {
+    await db.insert(adminAuditLogs).values({
+      adminUserId: input.adminId,
+      action: "free_gift_deposit",
+      targetType: "user_wallet",
+      targetId: input.userId,
+      details: JSON.stringify({
+        giftRef,
+        userId: input.userId,
+        userName: user.name,
+        amount: amountNum,
+        balanceBefore: wallet.balance,
+        balanceAfter: newBalance,
+        notes: input.notes || "هدية مجانية يدوية من الإدارة",
+      }),
+    });
+  } catch (e) {
+    console.warn("[GiftDeposit] Could not write audit log:", e);
+  }
+
+  // 4. Notify customer (in-app notification)
+  await createNotification({
+    userId: input.userId,
+    type: "system",
+    title: "🎁 مبروك! تم إضافة هدية رصيد مجاني لمحفظتك",
+    content: `قدّمت لك إدارة الشامل رصيداً مجانياً (هدية) بمبلغ ${amountNum.toLocaleString("ar-YE")} ر.ي في محفظتك! رصيدك الحالي: ${parseFloat(newBalance).toLocaleString("ar-YE")} ر.ي.${input.notes ? ` (${input.notes})` : ""}`,
+    data: JSON.stringify({ giftRef, amount: amountNum, newBalance, type: "free_gift" }),
+  });
+
+  // 5. Send push notification to customer's phone lockscreen
+  try {
+    const { notifyUserPush } = await import("./pushService");
+    notifyUserPush(input.userId, {
+      title: "🎁 مبروك! هدية رصيد مجاني من الشامل",
+      body: `تم إضافة ${amountNum.toLocaleString("ar-YE")} ر.ي كهدية مجانية إلى محفظتك! رصيدك الحالي: ${parseFloat(newBalance).toLocaleString("ar-YE")} ر.ي`,
+      url: "/wallet",
+      tag: `gift-${giftRef}`,
+      data: { giftRef, amount: amountNum, newBalance, type: "free_gift" },
+    }).catch((err) => console.warn("[Push] Error notifying user on free gift:", err));
+  } catch (e) {
+    console.warn("[Push] Could not send user push on free gift:", e);
+  }
+
+  return {
+    success: true,
+    giftRef,
+    newBalance,
+    amount: amountNum,
+    userName: user.name,
+    userPhone: user.email,
+  };
+}
+
 export async function createCustomerReceiptVoucher(input: {
   userId: number;
   amount: number;
