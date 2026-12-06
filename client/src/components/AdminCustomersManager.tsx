@@ -638,11 +638,16 @@ export default function AdminCustomersManager() {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-0.5">
                       {u.email && (
                         <span className="font-mono font-bold text-slate-700">
                           {u.email.includes("@") ? "📧 " : "📱 "}
                           {u.email}
+                        </span>
+                      )}
+                      {Number(u.referralsCount || 0) > 0 && (
+                        <span className="rounded-full bg-purple-100 border border-purple-200 px-2 py-0.5 text-[10px] font-black text-purple-900">
+                          🤝 دعا {u.referralsCount}
                         </span>
                       )}
                     </div>
@@ -708,6 +713,12 @@ export default function AdminCustomersManager() {
                     <p className="text-xs text-slate-600 font-mono font-bold mt-0.5">
                       {currentSelected.email ? `📱 ${currentSelected.email}` : "بدون رقم هاتف مسجل"}
                     </p>
+                    {Number(currentSelected.referralsCount || 0) > 0 && (
+                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-purple-100 border border-purple-200 px-2.5 py-0.5 text-[10px] font-black text-purple-900">
+                        🤝 دعا {currentSelected.referralsCount}{" "}
+                        {Number(currentSelected.referralsCount) === 1 ? "عميل جديد" : "عملاء جدد"} عبر الواتساب
+                      </span>
+                    )}
                   </div>
                 </div>
 

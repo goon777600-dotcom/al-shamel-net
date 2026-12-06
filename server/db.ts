@@ -30,6 +30,7 @@ import {
   pushSubscriptions,
   PushSubscriptionRecord,
   InsertPushSubscriptionRecord,
+  userReferrals,
 } from "../drizzle/schema";
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -1062,6 +1063,17 @@ export async function getAllUsersForAdmin() {
     const totalRec = parseFloat(voucherSummary?.totalReceipts?.toString() || "0");
     const balanceOwed = Math.max(0, totalDep - totalRec);
 
+    let referralsCount = 0;
+    try {
+      const [refCount] = await db
+        .select({ count: count() })
+        .from(userReferrals)
+        .where(eq(userReferrals.referrerUserId, u.id));
+      referralsCount = Number(refCount?.count || 0);
+    } catch {
+      referralsCount = 0;
+    }
+
     userList.push({
       ...u,
       balance: w?.balance || "0.00",
@@ -1071,6 +1083,7 @@ export async function getAllUsersForAdmin() {
       totalReceipted: totalRec.toFixed(2),
       balanceOwed: balanceOwed.toFixed(2),
       hasVouchers: Number(voucherSummary?.vouchersCount || 0) > 0,
+      referralsCount,
     });
   }
 
@@ -1096,6 +1109,8 @@ export async function deleteUserFromAdmin(userId: number, adminId: number) {
   await db.delete(topUpRequests).where(eq(topUpRequests.userId, userId));
   await db.delete(notifications).where(eq(notifications.userId, userId));
   await db.delete(customerVouchers).where(eq(customerVouchers.userId, userId));
+  await db.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
+  await db.delete(userReferrals).where(or(eq(userReferrals.referrerUserId, userId), eq(userReferrals.referredUserId, userId)));
   await db.delete(users).where(eq(users.id, userId));
 
   // Log notification to admin
@@ -1721,6 +1736,202 @@ export async function getAdminPushSubscriptions() {
     .from(pushSubscriptions)
     .where(sql`${pushSubscriptions.userId} IN (${sql.join(adminIds.map((id) => sql`${id}`), sql`, `)})`);
 }
+
+export async function getAllBroadcastPushSubscriptions(includeAdmins = true) {
+  const db = await getDb();
+  if (!db) return [];
+
+  if (includeAdmins) {
+    return await db.select().from(pushSubscriptions);
+  }
+
+  const activeCustomers = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.role, "user"), eq(users.status, "active")));
+
+  if (!activeCustomers.length) return [];
+  const customerIds = activeCustomers.map((u) => u.id);
+
+  return await db
+    .select()
+    .from(pushSubscriptions)
+    .where(sql`${pushSubscriptions.userId} IN (${sql.join(customerIds.map((id) => sql`${id}`), sql`, `)})`);
+}
+
+export async function getBroadcastOverviewStats() {
+  const db = await getDb();
+  if (!db) {
+    return {
+      totalCustomers: 0,
+      subscribedDevices: 0,
+      recentCampaigns: [] as Array<{
+        id: number;
+        title: string;
+        body: string;
+        deliveredPushCount: number;
+        totalDevices: number;
+        totalCustomersNotified: number;
+        createdAt: Date;
+      }>,
+    };
+  }
+
+  const [customerCount] = await db
+    .select({ count: count() })
+    .from(users)
+    .where(and(eq(users.role, "user"), eq(users.status, "active")));
+
+  const [subCount] = await db.select({ count: count() }).from(pushSubscriptions);
+
+  const logs = await db
+    .select()
+    .from(adminAuditLogs)
+    .where(eq(adminAuditLogs.action, "broadcast_promotion"))
+    .orderBy(desc(adminAuditLogs.createdAt))
+    .limit(10);
+
+  const recentCampaigns = logs.map((l) => {
+    let parsed: any = {};
+    try {
+      parsed = JSON.parse(l.details);
+    } catch {}
+    return {
+      id: l.id,
+      title: parsed.title || "إشعار ترويجي",
+      body: parsed.body || "",
+      deliveredPushCount: Number(parsed.deliveredPushCount || 0),
+      totalDevices: Number(parsed.totalDevices || 0),
+      totalCustomersNotified: Number(parsed.totalCustomersNotified || 0),
+      createdAt: l.createdAt,
+    };
+  });
+
+  return {
+    totalCustomers: Number(customerCount?.count || 0),
+    subscribedDevices: Number(subCount?.count || 0),
+    recentCampaigns,
+  };
+}
+
+export async function recordBroadcastCampaign(input: {
+  adminId: number;
+  title: string;
+  body: string;
+  url?: string;
+  deliveredPushCount: number;
+  totalDevices: number;
+}) {
+  const db = await getDb();
+  if (!db) return { totalCustomersNotified: 0 };
+
+  const activeCustomers = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.role, "user"), eq(users.status, "active")));
+
+  if (activeCustomers.length > 0) {
+    const batch = activeCustomers.map((c) => ({
+      userId: c.id,
+      type: "system" as const,
+      title: input.title,
+      content: input.body,
+      data: JSON.stringify({
+        type: "broadcast_promotion",
+        url: input.url || "/",
+      }),
+    }));
+    await db.insert(notifications).values(batch);
+  }
+
+  await db.insert(adminAuditLogs).values({
+    adminUserId: input.adminId,
+    action: "broadcast_promotion",
+    targetType: "all_customers",
+    targetId: 0,
+    details: JSON.stringify({
+      title: input.title,
+      body: input.body,
+      url: input.url || "/",
+      deliveredPushCount: input.deliveredPushCount,
+      totalDevices: input.totalDevices,
+      totalCustomersNotified: activeCustomers.length,
+    }),
+  });
+
+  return { totalCustomersNotified: activeCustomers.length };
+}
+
+export async function recordUserReferral(referrerUserId: number, referredUserId: number) {
+  const db = await getDb();
+  if (!db) return { recorded: false as const };
+  if (!referrerUserId || !referredUserId || referrerUserId === referredUserId) {
+    return { recorded: false as const };
+  }
+
+  try {
+    const [referrer] = await db
+      .select({ id: users.id, name: users.name })
+      .from(users)
+      .where(eq(users.id, referrerUserId))
+      .limit(1);
+
+    if (!referrer) return { recorded: false as const };
+
+    const [existing] = await db
+      .select()
+      .from(userReferrals)
+      .where(eq(userReferrals.referredUserId, referredUserId))
+      .limit(1);
+
+    if (existing) return { recorded: false as const };
+
+    await db.insert(userReferrals).values({
+      referrerUserId,
+      referredUserId,
+    });
+
+    return { recorded: true as const, referrerName: referrer.name || `عميل #${referrer.id}` };
+  } catch (err) {
+    console.warn("[Referrals] Could not record referral:", err);
+    return { recorded: false as const };
+  }
+}
+
+export async function getUserReferralStats(userId: number) {
+  const db = await getDb();
+  if (!db) {
+    return {
+      userId,
+      referralsCount: 0,
+      recentReferrals: [] as Array<{ id: number; name: string | null; createdAt: Date }>,
+    };
+  }
+
+  const rows = await db
+    .select({
+      id: userReferrals.id,
+      referredUserId: userReferrals.referredUserId,
+      createdAt: userReferrals.createdAt,
+      name: users.name,
+    })
+    .from(userReferrals)
+    .leftJoin(users, eq(userReferrals.referredUserId, users.id))
+    .where(eq(userReferrals.referrerUserId, userId))
+    .orderBy(desc(userReferrals.createdAt))
+    .limit(20);
+
+  return {
+    userId,
+    referralsCount: rows.length,
+    recentReferrals: rows.map((r) => ({
+      id: r.referredUserId,
+      name: r.name,
+      createdAt: r.createdAt,
+    })),
+  };
+}
+
 
 
 

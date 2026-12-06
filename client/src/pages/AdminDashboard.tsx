@@ -49,6 +49,7 @@ import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import AdminNotifications from "@/components/AdminNotifications";
+import AdminBroadcastPromo from "@/components/AdminBroadcastPromo";
 import AdminTopUpRequests from "@/components/AdminTopUpRequests";
 import AdminTreasuryManager from "@/components/AdminTreasuryManager";
 import AdminCustomersManager from "@/components/AdminCustomersManager";
@@ -555,6 +556,11 @@ export default function AdminDashboard() {
         {/* Live Categorized Notifications (Split Side-by-Side: Top-ups, New Accounts, Purchases) */}
         <section className="mb-7" id="admin-notifications">
           <AdminNotifications />
+        </section>
+
+        {/* Broadcast Promotional Push Notifications to All Customers */}
+        <section className="mb-7" id="admin-broadcast-promo">
+          <AdminBroadcastPromo />
         </section>
 
         {/* Top-Up Requests Approval Table */}

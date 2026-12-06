@@ -3,6 +3,7 @@ import { setVapidDetails, sendNotification, WebPushError } from "web-push";
 import {
   getUserPushSubscriptions,
   getAdminPushSubscriptions,
+  getAllBroadcastPushSubscriptions,
   removePushSubscription,
 } from "./db";
 
@@ -115,5 +116,25 @@ export async function notifyAdminsPush(payload: PushPayload): Promise<number> {
   } catch (err) {
     console.error("[PushService] Error sending push to admins:", err);
     return 0;
+  }
+}
+
+export async function broadcastPushToAllUsers(
+  payload: PushPayload,
+  includeAdmins = true
+): Promise<{ totalDevices: number; deliveredCount: number }> {
+  try {
+    const subs = await getAllBroadcastPushSubscriptions(includeAdmins);
+    if (!subs || subs.length === 0) {
+      return { totalDevices: 0, deliveredCount: 0 };
+    }
+    const results = await Promise.all(
+      subs.map((sub) => sendPushToSubscription(sub, payload))
+    );
+    const deliveredCount = results.filter(Boolean).length;
+    return { totalDevices: subs.length, deliveredCount };
+  } catch (err) {
+    console.error("[PushService] Error broadcasting push to all users:", err);
+    return { totalDevices: 0, deliveredCount: 0 };
   }
 }

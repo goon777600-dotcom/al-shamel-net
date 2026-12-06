@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -33,6 +33,24 @@ export default function LoginCard() {
   const [fullName, setFullName] = useState("");
   const [countryCode, setCountryCode] = useState<"+967" | "+966">("+967");
   const [phoneNumber, setPhoneNumber] = useState("");
+  const [referredByUserId, setReferredByUserId] = useState<number | undefined>(undefined);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlRef = params.get("ref");
+      if (urlRef && /^\d+$/.test(urlRef) && Number(urlRef) > 0) {
+        localStorage.setItem("shamel_ref_user_id", urlRef);
+        setReferredByUserId(Number(urlRef));
+        setMode("register");
+        return;
+      }
+      const savedRef = localStorage.getItem("shamel_ref_user_id");
+      if (savedRef && /^\d+$/.test(savedRef) && Number(savedRef) > 0) {
+        setReferredByUserId(Number(savedRef));
+      }
+    } catch {}
+  }, []);
 
   const utils = trpc.useUtils();
 
@@ -50,6 +68,9 @@ export default function LoginCard() {
       utils.auth.me.setData(undefined, data.user);
       void utils.auth.me.invalidate();
       void utils.wallet.getBalance.invalidate();
+      try {
+        localStorage.removeItem("shamel_ref_user_id");
+      } catch {}
 
       if (data.user?.role === "admin") {
         toast.success("مرحباً بك يا مدير! تم تفعيل صلاحيات الإدارة وظهور قسم الإعدادات فوراً.");
@@ -77,6 +98,9 @@ export default function LoginCard() {
       utils.auth.me.setData(undefined, data.user);
       void utils.auth.me.invalidate();
       void utils.wallet.getBalance.invalidate();
+      try {
+        localStorage.removeItem("shamel_ref_user_id");
+      } catch {}
 
       if (data.user?.role === "admin") {
         toast.success("مرحباً بك يا مدير! تم إنشاء الحساب وتفعيل لوحة الإعدادات فوراً.");
@@ -141,6 +165,7 @@ export default function LoginCard() {
       name: fullName.trim(),
       phone: `${countryCode}${cleanDigits}`,
       password,
+      referredByUserId,
     });
   };
 
@@ -164,6 +189,11 @@ export default function LoginCard() {
         <p className="mt-1 text-xs text-slate-500">
           سجل دخولك أو أنشئ حسابك للاستفادة من باقات وكروت الإنترنت وشحن المحفظة
         </p>
+        {referredByUserId && (
+          <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-black text-emerald-800 shadow-xs">
+            🤝 أهلاً بك! وصلت عبر دعوة من أحد أصدقائك — أنشئ حسابك الآن للاستفادة من عروض الشامل!
+          </div>
+        )}
       </div>
 
       {/* التبديل بين تسجيل الدخول وحساب جديد */}

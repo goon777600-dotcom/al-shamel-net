@@ -13,6 +13,7 @@ import AnnouncementHero from "@/components/AnnouncementHero";
 import UserManagerSettings from "@/components/UserManagerSettings";
 import InstallPwaBanner from "@/components/InstallPwaBanner";
 import PushNotificationBanner from "@/components/PushNotificationBanner";
+import WhatsAppShareCard from "@/components/WhatsAppShareCard";
 
 type PackageSize = "small" | "medium" | "large" | "huge";
 
@@ -66,6 +67,17 @@ export default function Store() {
     const handleAdminLogin = () => setAdminView("usermanager");
     window.addEventListener("admin_logged_in", handleAdminLogin);
     return () => window.removeEventListener("admin_logged_in", handleAdminLogin);
+  }, []);
+
+  // Capture WhatsApp referral code (?ref=123) when a visitor lands via an invite link
+  React.useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const ref = params.get("ref");
+      if (ref && /^\d+$/.test(ref) && Number(ref) > 0) {
+        localStorage.setItem("shamel_ref_user_id", ref);
+      }
+    } catch {}
   }, []);
   const [topUpOpen, setTopUpOpen] = React.useState(false);
   const [successOpen, setSuccessOpen] = React.useState(false);
@@ -331,6 +343,7 @@ export default function Store() {
             )}
 
             {user && <PushNotificationBanner />}
+            {user && <WhatsAppShareCard />}
 
             <Tabs id="packages-list" value={category} onValueChange={value => setCategory(value as "card" | "subscription")} className="mt-6 scroll-mt-4">
               <TabsList className="shamel-tabs grid w-full grid-cols-2 rounded-2xl p-1.5">

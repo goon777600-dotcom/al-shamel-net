@@ -239,3 +239,14 @@ export const pushSubscriptions = mysqlTable("push_subscriptions", {
 export type PushSubscriptionRecord = typeof pushSubscriptions.$inferSelect;
 export type InsertPushSubscriptionRecord = typeof pushSubscriptions.$inferInsert;
 
+// Customer referral tracking (WhatsApp invite links)
+export const userReferrals = mysqlTable("user_referrals", {
+  id: int("id").autoincrement().primaryKey(),
+  referrerUserId: int("referrerUserId").notNull(),
+  referredUserId: int("referredUserId").notNull().unique(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type UserReferral = typeof userReferrals.$inferSelect;
+export type InsertUserReferral = typeof userReferrals.$inferInsert;
+

@@ -176,6 +176,7 @@ export const appRouter = router({
           name: z.string().trim().min(3, "يرجى كتابة الاسم كاملاً"),
           phone: z.string().trim().min(6, "رقم الهاتف أو البريد مطلوب"),
           password: z.string().min(4, "كلمة المرور يجب أن لا تقل عن 4 خانات"),
+          referredByUserId: z.number().int().positive().optional(),
         })
       )
       .mutation(async ({ ctx, input }) => {
@@ -241,14 +242,39 @@ export const appRouter = router({
             role: "user",
           });
 
+          // Record referral if customer joined via a WhatsApp invite link
+          let referralInfo: { recorded: boolean; referrerName?: string } = { recorded: false };
+          if (user && input.referredByUserId) {
+            const { recordUserReferral } = await import("./db");
+            referralInfo = await recordUserReferral(input.referredByUserId, user.id);
+          }
+
           // Send admin notification
           try {
+            const referralNote = referralInfo.recorded
+              ? ` (🤝 بدعوة من العميل: ${referralInfo.referrerName})`
+              : "";
             await createNotification({
               type: "new_user",
               title: "👤 عميل جديد انضم للمتجر",
-              content: `قام العميل (${input.name.trim()}) بإنشاء حساب جديد برقم هاتف: ${normalized}`,
-              data: JSON.stringify({ userId: user?.id, name: input.name.trim(), phone: normalized }),
+              content: `قام العميل (${input.name.trim()}) بإنشاء حساب جديد برقم هاتف: ${normalized}${referralNote}`,
+              data: JSON.stringify({
+                userId: user?.id,
+                name: input.name.trim(),
+                phone: normalized,
+                referredByUserId: referralInfo.recorded ? input.referredByUserId : undefined,
+                referrerName: referralInfo.referrerName,
+              }),
             });
+
+            // Push notify admin lockscreen on new registration
+            const { notifyAdminsPush } = await import("./pushService");
+            notifyAdminsPush({
+              title: "👤 عميل جديد انضم لتطبيق الشامل",
+              body: `سجّل العميل (${input.name.trim()}) حساباً جديداً${referralNote}`,
+              url: "/admin",
+              tag: `new-user-${user?.id || Date.now()}`,
+            }).catch(() => {});
           } catch (e) {
             console.warn("Could not create notification for new user:", e);
           }
@@ -970,6 +996,57 @@ export const appRouter = router({
         tag: `test-push-${Date.now()}`,
       });
       return { success: true, sentCount };
+    }),
+    getBroadcastStats: adminProcedure.query(async () => {
+      const { getBroadcastOverviewStats } = await import("./db");
+      return await getBroadcastOverviewStats();
+    }),
+    sendBroadcast: adminProcedure
+      .input(
+        z.object({
+          title: z.string().trim().min(2, "يرجى كتابة عنوان الإشعار").max(120, "العنوان طويل جداً"),
+          body: z.string().trim().min(4, "يرجى كتابة نص الإشعار").max(500, "نص الإشعار طويل جداً"),
+          url: z.string().optional(),
+          includeAdminCopy: z.boolean().default(true),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { broadcastPushToAllUsers } = await import("./pushService");
+        const { recordBroadcastCampaign } = await import("./db");
+
+        const pushResult = await broadcastPushToAllUsers(
+          {
+            title: input.title,
+            body: input.body,
+            url: input.url || "/",
+            tag: `promo-broadcast-${Date.now()}`,
+            data: { type: "broadcast_promotion" },
+          },
+          input.includeAdminCopy
+        );
+
+        const campaignRecord = await recordBroadcastCampaign({
+          adminId: ctx.user.id,
+          title: input.title,
+          body: input.body,
+          url: input.url || "/",
+          deliveredPushCount: pushResult.deliveredCount,
+          totalDevices: pushResult.totalDevices,
+        });
+
+        return {
+          success: true,
+          deliveredPushCount: pushResult.deliveredCount,
+          totalDevices: pushResult.totalDevices,
+          totalCustomersNotified: campaignRecord.totalCustomersNotified,
+        };
+      }),
+  }),
+
+  referrals: router({
+    getMyStats: protectedProcedure.query(async ({ ctx }) => {
+      const { getUserReferralStats } = await import("./db");
+      return await getUserReferralStats(ctx.user.id);
     }),
   }),
 });
