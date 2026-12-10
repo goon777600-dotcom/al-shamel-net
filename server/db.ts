@@ -600,6 +600,16 @@ export function getOverviewStart(period: AdminOverviewPeriod, now = new Date()):
   return start;
 }
 
+export function isDeferredCreditMethod(method?: string | null): boolean {
+  if (!method) return false;
+  const normalized = method.trim().toLowerCase();
+  return (
+    normalized.includes("آجل") ||
+    normalized.includes("اجل") ||
+    normalized.includes("بانتظار السداد")
+  );
+}
+
 // Administrative overview from real application data; access is enforced in the router.
 export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
   const db = await getDb();
@@ -612,6 +622,8 @@ export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
       recentOrders: [],
       totalDeposits: "0",
       depositsCount: 0,
+      totalDeferredOwed: "0",
+      deferredCustomersCount: 0,
       circulatingBalance: "0",
       depositsByMethod: [] as Array<{ method: string; total: string; count: number }>,
       recentDeposits: [] as Array<{
@@ -629,11 +641,12 @@ export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
 
   const periodStart = getOverviewStart(period);
   const purchaseFilter = periodStart ? gte(purchases.createdAt, periodStart) : undefined;
-  
-  // Deposit filter: only approved requests in the period
+
+  // Cash treasury filter: only approved REAL cash/bank deposits & receipt settlements (strictly excludes unpaid deferred 'آجل')
+  const notDeferredCond = sql`NOT (${topUpRequests.method} LIKE '%آجل%' OR ${topUpRequests.method} LIKE '%اجل%' OR ${topUpRequests.method} LIKE '%بانتظار السداد%')`;
   const depositFilter = periodStart
-    ? and(eq(topUpRequests.status, "approved"), gte(topUpRequests.createdAt, periodStart))
-    : eq(topUpRequests.status, "approved");
+    ? and(eq(topUpRequests.status, "approved"), notDeferredCond, gte(topUpRequests.createdAt, periodStart))
+    : and(eq(topUpRequests.status, "approved"), notDeferredCond);
 
   const [
     [packageCount],
@@ -646,6 +659,7 @@ export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
     depositsByMethodRaw,
     recentOrders,
     recentDeposits,
+    deferredByUserRows,
   ] = await Promise.all([
     db.select({ value: count() }).from(packages),
     db.select({ value: count() }).from(users),
@@ -692,7 +706,31 @@ export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
       .where(depositFilter)
       .orderBy(desc(topUpRequests.createdAt))
       .limit(1000),
+    db
+      .select({
+        userId: customerVouchers.userId,
+        deferredDeposits: sum(
+          sql`CASE WHEN ${customerVouchers.type} = 'deposit' AND (${customerVouchers.paymentMethod} LIKE '%آجل%' OR ${customerVouchers.paymentMethod} LIKE '%اجل%' OR ${customerVouchers.paymentMethod} LIKE '%بانتظار السداد%') THEN ${customerVouchers.amount} ELSE 0 END`
+        ),
+        totalReceipts: sum(
+          sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`
+        ),
+      })
+      .from(customerVouchers)
+      .groupBy(customerVouchers.userId),
   ]);
+
+  let totalDeferredOwedNum = 0;
+  let deferredCustomersCount = 0;
+  for (const row of deferredByUserRows) {
+    const defDep = parseFloat(row.deferredDeposits?.toString() || "0");
+    const rec = parseFloat(row.totalReceipts?.toString() || "0");
+    const owed = Math.max(0, defDep - rec);
+    if (owed > 0) {
+      totalDeferredOwedNum += owed;
+      deferredCustomersCount += 1;
+    }
+  }
 
   const depositsByMethod = depositsByMethodRaw.map((row) => ({
     method: row.method,
@@ -708,6 +746,8 @@ export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
     recentOrders,
     totalDeposits: depositTotal?.value ?? "0",
     depositsCount: Number(depositCount?.value ?? 0),
+    totalDeferredOwed: totalDeferredOwedNum.toFixed(2),
+    deferredCustomersCount,
     circulatingBalance: circulatingTotal?.value ?? "0",
     depositsByMethod,
     recentDeposits,
@@ -1120,6 +1160,9 @@ export async function getAllUsersForAdmin() {
       .select({
         userId: customerVouchers.userId,
         totalDeposits: sum(sql`CASE WHEN ${customerVouchers.type} = 'deposit' THEN ${customerVouchers.amount} ELSE 0 END`),
+        deferredDeposits: sum(
+          sql`CASE WHEN ${customerVouchers.type} = 'deposit' AND (${customerVouchers.paymentMethod} LIKE '%آجل%' OR ${customerVouchers.paymentMethod} LIKE '%اجل%' OR ${customerVouchers.paymentMethod} LIKE '%بانتظار السداد%') THEN ${customerVouchers.amount} ELSE 0 END`
+        ),
         totalReceipts: sum(sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`),
         vouchersCount: count(),
       })
@@ -1144,8 +1187,9 @@ export async function getAllUsersForAdmin() {
     const w = walletMap.get(u.id);
     const voucherSummary = voucherMap.get(u.id);
     const totalDep = parseFloat(voucherSummary?.totalDeposits?.toString() || "0");
+    const deferredDep = parseFloat((voucherSummary as any)?.deferredDeposits?.toString() || "0");
     const totalRec = parseFloat(voucherSummary?.totalReceipts?.toString() || "0");
-    const balanceOwed = Math.max(0, totalDep - totalRec);
+    const balanceOwed = Math.max(0, deferredDep - totalRec);
 
     return {
       ...u,
@@ -1390,18 +1434,22 @@ export async function createCustomerDirectDeposit(input: {
     balanceAfter: newBalance,
   });
 
-  // 4. Record approved top-up request so treasury tracks it
-  await db.insert(topUpRequests).values({
-    userId: input.userId,
-    amount: amountNum.toFixed(2),
-    method,
-    senderName: "إيداع مباشر (الإدارة)",
-    notes: input.notes || "إيداع مباشر من لوحة التحكم",
-    status: "approved",
-    adminNotes: `سند إيداع رقم ${voucherNumber}`,
-    reviewedAt: new Date(),
-    reviewedByAdminId: input.adminId,
-  });
+  // 4. Record in Cash Treasury ONLY if payment was actually received (cash/bank).
+  //    Deferred credit ('آجل / بانتظار السداد') stays OUT of Cash Treasury until settled via Receipt Voucher!
+  const isDeferred = isDeferredCreditMethod(method);
+  if (!isDeferred) {
+    await db.insert(topUpRequests).values({
+      userId: input.userId,
+      amount: amountNum.toFixed(2),
+      method,
+      senderName: "إيداع مباشر (الإدارة)",
+      notes: input.notes || "إيداع مباشر من لوحة التحكم",
+      status: "approved",
+      adminNotes: `سند إيداع رقم ${voucherNumber}`,
+      reviewedAt: new Date(),
+      reviewedByAdminId: input.adminId,
+    });
+  }
 
   // 5. Notify customer
   await createNotification({
@@ -1567,6 +1615,20 @@ export async function createCustomerReceiptVoucher(input: {
     createdByAdminId: input.adminId,
   });
 
+  // 1b. Now that cash/bank payment is actually collected, enter it into the Cash Treasury!
+  await db.insert(topUpRequests).values({
+    userId: input.userId,
+    amount: amountNum.toFixed(2),
+    method,
+    referenceNumber: input.referenceNumber || null,
+    senderName: `سند قبض / سداد آجل (${user.name || "عميل"})`,
+    notes: input.notes || `سداد حساب آجل - سند قبض رقم ${voucherNumber}`,
+    status: "approved",
+    adminNotes: `سند قبض رقم ${voucherNumber}`,
+    reviewedAt: new Date(),
+    reviewedByAdminId: input.adminId,
+  });
+
   // 2. Notify customer
   await createNotification({
     userId: input.userId,
@@ -1590,18 +1652,20 @@ export async function createCustomerReceiptVoucher(input: {
     console.warn("[Push] Could not send user push on receipt voucher:", e);
   }
 
-  // Calculate new balance owed after this receipt
+  // Calculate new balance owed after this receipt (deferred deposits minus receipts)
   const [summary] = await db
     .select({
-      totalDeposits: sum(sql`CASE WHEN ${customerVouchers.type} = 'deposit' THEN ${customerVouchers.amount} ELSE 0 END`),
+      deferredDeposits: sum(
+        sql`CASE WHEN ${customerVouchers.type} = 'deposit' AND (${customerVouchers.paymentMethod} LIKE '%آجل%' OR ${customerVouchers.paymentMethod} LIKE '%اجل%' OR ${customerVouchers.paymentMethod} LIKE '%بانتظار السداد%') THEN ${customerVouchers.amount} ELSE 0 END`
+      ),
       totalReceipts: sum(sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`),
     })
     .from(customerVouchers)
     .where(eq(customerVouchers.userId, input.userId));
 
-  const totalDep = parseFloat(summary?.totalDeposits?.toString() || "0");
+  const totalDefDep = parseFloat(summary?.deferredDeposits?.toString() || "0");
   const totalRec = parseFloat(summary?.totalReceipts?.toString() || "0");
-  const remainingOwed = Math.max(0, totalDep - totalRec);
+  const remainingOwed = Math.max(0, totalDefDep - totalRec);
 
   return {
     success: true,
@@ -1630,18 +1694,26 @@ export async function getCustomerFinancialStatement(userId: number) {
     .orderBy(desc(customerVouchers.createdAt));
 
   let totalDeposits = 0;
-  let totalReceipts = 0;
+  let totalDeferredDeposits = 0;
+  let totalImmediatePaid = 0;
+  let totalReceiptVouchers = 0;
 
   for (const v of vouchers) {
     const val = parseFloat(v.amount);
     if (v.type === "deposit") {
       totalDeposits += val;
+      if (isDeferredCreditMethod(v.paymentMethod)) {
+        totalDeferredDeposits += val;
+      } else {
+        totalImmediatePaid += val;
+      }
     } else if (v.type === "receipt") {
-      totalReceipts += val;
+      totalReceiptVouchers += val;
     }
   }
 
-  const balanceOwed = Math.max(0, totalDeposits - totalReceipts);
+  const totalPaid = totalImmediatePaid + totalReceiptVouchers;
+  const balanceOwed = Math.max(0, totalDeferredDeposits - totalReceiptVouchers);
 
   return {
     user: {
@@ -1652,7 +1724,7 @@ export async function getCustomerFinancialStatement(userId: number) {
     },
     walletBalance: wallet?.balance || "0.00",
     totalDeposits: totalDeposits.toFixed(2),
-    totalReceipts: totalReceipts.toFixed(2),
+    totalReceipts: totalPaid.toFixed(2),
     balanceOwed: balanceOwed.toFixed(2),
     isFullySettled: balanceOwed === 0,
     vouchers: vouchers.map((v) => ({

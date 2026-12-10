@@ -546,6 +546,8 @@ export default function AdminDashboard() {
             periodLabel={periodLabel[period]}
             totalDeposits={overview?.totalDeposits ?? 0}
             depositsCount={overview?.depositsCount ?? 0}
+            totalDeferredOwed={overview?.totalDeferredOwed ?? 0}
+            deferredCustomersCount={overview?.deferredCustomersCount ?? 0}
             totalSales={overview?.totalSales ?? 0}
             circulatingBalance={overview?.circulatingBalance ?? 0}
             depositsByMethod={overview?.depositsByMethod ?? []}

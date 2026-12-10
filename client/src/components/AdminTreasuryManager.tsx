@@ -20,6 +20,7 @@ import {
   Download,
   ChevronDown,
   ChevronUp,
+  Clock,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -45,6 +46,8 @@ interface TreasuryProps {
   periodLabel: string;
   totalDeposits: string | number;
   depositsCount: number;
+  totalDeferredOwed?: string | number;
+  deferredCustomersCount?: number;
   totalSales: string | number;
   circulatingBalance: string | number;
   depositsByMethod?: MethodStat[];
@@ -56,6 +59,8 @@ export default function AdminTreasuryManager({
   periodLabel,
   totalDeposits,
   depositsCount,
+  totalDeferredOwed = 0,
+  deferredCustomersCount = 0,
   totalSales,
   circulatingBalance,
   depositsByMethod = [],
@@ -157,6 +162,7 @@ export default function AdminTreasuryManager({
   };
 
   const depositsNum = Number(totalDeposits) || 0;
+  const deferredNum = Number(totalDeferredOwed) || 0;
   const salesNum = Number(totalSales) || 0;
   const circulatingNum = Number(circulatingBalance) || 0;
 
@@ -189,12 +195,12 @@ export default function AdminTreasuryManager({
         </div>
       </div>
 
-      {/* 3 Core Treasury Metrics */}
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        {/* Total Inflow / Deposits */}
+      {/* 4 Core Treasury Metrics (Cash vs Deferred Credit clearly separated) */}
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Total Real Cash / Bank Inflow */}
         <div className="relative overflow-hidden rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-teal-50/50 p-5 shadow-sm">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-black text-emerald-800">إجمالي النقد المودع بالصندوق</p>
+            <p className="text-xs font-black text-emerald-800">إجمالي الكاش والبنوك بالصندوق</p>
             <span className="rounded-xl bg-emerald-100 p-2 text-emerald-700">
               <ArrowDownLeft className="h-4 w-4" />
             </span>
@@ -203,7 +209,23 @@ export default function AdminTreasuryManager({
             {formatMoney(depositsNum)} <span className="text-sm font-bold">ر.ي</span>
           </p>
           <p className="mt-1.5 text-[11px] font-bold text-slate-500">
-            {depositsCount} عملية شحن معتمدة ({periodLabel})
+            {depositsCount} عملية مقبوضة فعلياً ({periodLabel}) — بدون الآجل
+          </p>
+        </div>
+
+        {/* Deferred Credit / Unpaid Owed by Customers */}
+        <div className="relative overflow-hidden rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 via-white to-orange-50/50 p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-black text-rose-800">⏳ إجمالي الآجل (لم يُقبض بعد)</p>
+            <span className="rounded-xl bg-rose-100 p-2 text-rose-700">
+              <Clock className="h-4 w-4" />
+            </span>
+          </div>
+          <p className="mt-2 text-2xl font-black text-rose-900 tabular-nums sm:text-3xl">
+            {formatMoney(deferredNum)} <span className="text-sm font-bold">ر.ي</span>
+          </p>
+          <p className="mt-1.5 text-[11px] font-bold text-slate-500">
+            لدى {deferredCustomersCount} {deferredCustomersCount === 1 ? "عميل" : "عملاء"} — يدخل الصندوق عند سند القبض
           </p>
         </div>
 
@@ -246,14 +268,14 @@ export default function AdminTreasuryManager({
           <div className="flex items-center gap-2.5">
             <Scale className="h-5 w-5 text-amber-300 shrink-0" />
             <div>
-              <p className="text-xs font-black text-amber-200">معادلة المطابقة المالية للصندوق:</p>
+              <p className="text-xs font-black text-amber-200">مطابقة الصندوق النقدي (كاش وبنك حقيقي 100%):</p>
               <p className="text-xs text-emerald-100 leading-relaxed">
-                مجموع إيداعات الصندوق ({formatMoney(depositsNum)} ر.ي) = مبيعات الكروت ({formatMoney(salesNum)} ر.ي) + الرصيد المتبقي بمحافظ العملاء ({formatMoney(circulatingNum)} ر.ي).
+                الكاش والبنوك المقبوضة فعلياً ({formatMoney(depositsNum)} ر.ي) مفصولة تماماً عن الآجل عند العملاء ({formatMoney(deferredNum)} ر.ي) — ولا يدخل الآجل إلى الصندوق النقدي إلا لحظة السداد بسند قبض.
               </p>
             </div>
           </div>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white/10 px-3 py-1 text-xs font-bold text-amber-300">
-            ✓ مطابقة تامة
+            ✓ فصل تام للكاش والآجل
           </span>
         </div>
       </div>
