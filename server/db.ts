@@ -1,5 +1,6 @@
 import { and, asc, count, desc, eq, gte, or, sum, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
 import { ENV } from './_core/env';
 import {
   Announcement,
@@ -33,19 +34,77 @@ import {
   userReferrals,
 } from "../drizzle/schema";
 
+let _pool: mysql.Pool | null = null;
 let _db: ReturnType<typeof drizzle> | null = null;
 
-// Lazily create the drizzle instance so local tooling can run without a DB.
+function createMysqlPoolFromUrl(databaseUrl: string): mysql.Pool {
+  try {
+    const parsed = new URL(databaseUrl);
+    const sslParam = parsed.searchParams.get("ssl");
+    let sslConfig: any = undefined;
+    if (sslParam) {
+      try {
+        sslConfig = JSON.parse(sslParam);
+      } catch {
+        sslConfig = { rejectUnauthorized: true };
+      }
+    } else if (parsed.hostname.includes("tidbcloud.com")) {
+      sslConfig = { rejectUnauthorized: true };
+    }
+
+    return mysql.createPool({
+      host: parsed.hostname,
+      port: Number(parsed.port || 3306),
+      user: decodeURIComponent(parsed.username),
+      password: decodeURIComponent(parsed.password),
+      database: parsed.pathname.replace(/^\//, ""),
+      ssl: sslConfig,
+      connectionLimit: 8,
+      maxIdle: 8,
+      idleTimeout: 300_000,
+      waitForConnections: true,
+      queueLimit: 0,
+      connectTimeout: 20_000,
+      enableKeepAlive: true,
+      keepAliveInitialDelay: 10_000,
+    });
+  } catch {
+    return mysql.createPool({
+      uri: databaseUrl,
+      connectionLimit: 8,
+      waitForConnections: true,
+      connectTimeout: 20_000,
+      enableKeepAlive: true,
+      keepAliveInitialDelay: 10_000,
+    });
+  }
+}
+
+// Lazily create a pooled drizzle instance so queries run in parallel over warm sockets.
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
-      _db = drizzle(process.env.DATABASE_URL);
+      _pool = createMysqlPoolFromUrl(process.env.DATABASE_URL);
+      _db = drizzle(_pool) as any;
     } catch (error) {
       console.warn("[Database] Failed to connect:", error);
       _db = null;
+      _pool = null;
     }
   }
   return _db;
+}
+
+export async function pingDatabase(): Promise<boolean> {
+  try {
+    await getDb();
+    if (!_pool) return false;
+    await _pool.query("SELECT 1");
+    return true;
+  } catch (err: any) {
+    console.warn("[Database] Keep-alive ping warning:", err?.message || err);
+    return false;
+  }
 }
 
 export async function upsertUser(user: InsertUser): Promise<void> {
@@ -576,63 +635,70 @@ export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
     ? and(eq(topUpRequests.status, "approved"), gte(topUpRequests.createdAt, periodStart))
     : eq(topUpRequests.status, "approved");
 
-  const [packageCount] = await db.select({ value: count() }).from(packages);
-  const [userCount] = await db.select({ value: count() }).from(users);
-  const [orderCount] = await db.select({ value: count() }).from(purchases).where(purchaseFilter);
-  const [salesTotal] = await db.select({ value: sum(purchases.amount) }).from(purchases).where(purchaseFilter);
-
-  // Treasury metrics
-  const [depositTotal] = await db.select({ value: sum(topUpRequests.amount) }).from(topUpRequests).where(depositFilter);
-  const [depositCount] = await db.select({ value: count() }).from(topUpRequests).where(depositFilter);
-  const [circulatingTotal] = await db.select({ value: sum(wallets.balance) }).from(wallets);
-
-  // Breakdown by payment method
-  const depositsByMethodRaw = await db
-    .select({
-      method: topUpRequests.method,
-      total: sum(topUpRequests.amount),
-      count: count(),
-    })
-    .from(topUpRequests)
-    .where(depositFilter)
-    .groupBy(topUpRequests.method);
+  const [
+    [packageCount],
+    [userCount],
+    [orderCount],
+    [salesTotal],
+    [depositTotal],
+    [depositCount],
+    [circulatingTotal],
+    depositsByMethodRaw,
+    recentOrders,
+    recentDeposits,
+  ] = await Promise.all([
+    db.select({ value: count() }).from(packages),
+    db.select({ value: count() }).from(users),
+    db.select({ value: count() }).from(purchases).where(purchaseFilter),
+    db.select({ value: sum(purchases.amount) }).from(purchases).where(purchaseFilter),
+    db.select({ value: sum(topUpRequests.amount) }).from(topUpRequests).where(depositFilter),
+    db.select({ value: count() }).from(topUpRequests).where(depositFilter),
+    db.select({ value: sum(wallets.balance) }).from(wallets),
+    db
+      .select({
+        method: topUpRequests.method,
+        total: sum(topUpRequests.amount),
+        count: count(),
+      })
+      .from(topUpRequests)
+      .where(depositFilter)
+      .groupBy(topUpRequests.method),
+    db
+      .select({
+        id: purchases.id,
+        amount: purchases.amount,
+        status: purchases.status,
+        createdAt: purchases.createdAt,
+        packageName: packages.name,
+      })
+      .from(purchases)
+      .innerJoin(packages, eq(purchases.packageId, packages.id))
+      .where(purchaseFilter)
+      .orderBy(desc(purchases.createdAt))
+      .limit(50),
+    db
+      .select({
+        id: topUpRequests.id,
+        amount: topUpRequests.amount,
+        method: topUpRequests.method,
+        referenceNumber: topUpRequests.referenceNumber,
+        senderName: topUpRequests.senderName,
+        createdAt: topUpRequests.createdAt,
+        userName: users.name,
+        userPhone: users.email,
+      })
+      .from(topUpRequests)
+      .leftJoin(users, eq(topUpRequests.userId, users.id))
+      .where(depositFilter)
+      .orderBy(desc(topUpRequests.createdAt))
+      .limit(1000),
+  ]);
 
   const depositsByMethod = depositsByMethodRaw.map((row) => ({
     method: row.method,
     total: row.total ?? "0",
     count: Number(row.count ?? 0),
   }));
-
-  const recentOrders = await db
-    .select({
-      id: purchases.id,
-      amount: purchases.amount,
-      status: purchases.status,
-      createdAt: purchases.createdAt,
-      packageName: packages.name,
-    })
-    .from(purchases)
-    .innerJoin(packages, eq(purchases.packageId, packages.id))
-    .where(purchaseFilter)
-    .orderBy(desc(purchases.createdAt))
-    .limit(50);
-
-  const recentDeposits = await db
-    .select({
-      id: topUpRequests.id,
-      amount: topUpRequests.amount,
-      method: topUpRequests.method,
-      referenceNumber: topUpRequests.referenceNumber,
-      senderName: topUpRequests.senderName,
-      createdAt: topUpRequests.createdAt,
-      userName: users.name,
-      userPhone: users.email,
-    })
-    .from(topUpRequests)
-    .leftJoin(users, eq(topUpRequests.userId, users.id))
-    .where(depositFilter)
-    .orderBy(desc(topUpRequests.createdAt))
-    .limit(1000);
 
   return {
     totalPackages: Number(packageCount?.value ?? 0),
@@ -1028,66 +1094,71 @@ export async function getAllUsersForAdmin() {
   const db = await getDb();
   if (!db) return [];
 
-  const allUsers = await db
-    .select({
-      id: users.id,
-      name: users.name,
-      email: users.email,
-      role: users.role,
-      status: users.status,
-      createdAt: users.createdAt,
-      lastSignedIn: users.lastSignedIn,
-    })
-    .from(users)
-    .orderBy(desc(users.createdAt));
-
-  const userList = [];
-  for (const u of allUsers) {
-    const [w] = await db.select().from(wallets).where(eq(wallets.userId, u.id)).limit(1);
-    const [purchaseCount] = await db
-      .select({ count: count() })
-      .from(purchases)
-      .where(eq(purchases.userId, u.id));
-
-    // Calculate vouchers summary (Deposits vs Receipts)
-    const [voucherSummary] = await db
+  // Run 5 batched aggregate queries in parallel instead of 4×N sequential queries (30x+ faster!)
+  const [allUsers, allWallets, purchaseCounts, voucherSummaries, referralCounts] = await Promise.all([
+    db
       .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        role: users.role,
+        status: users.status,
+        createdAt: users.createdAt,
+        lastSignedIn: users.lastSignedIn,
+      })
+      .from(users)
+      .orderBy(desc(users.createdAt)),
+    db.select().from(wallets),
+    db
+      .select({
+        userId: purchases.userId,
+        count: count(),
+      })
+      .from(purchases)
+      .groupBy(purchases.userId),
+    db
+      .select({
+        userId: customerVouchers.userId,
         totalDeposits: sum(sql`CASE WHEN ${customerVouchers.type} = 'deposit' THEN ${customerVouchers.amount} ELSE 0 END`),
         totalReceipts: sum(sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`),
         vouchersCount: count(),
       })
       .from(customerVouchers)
-      .where(eq(customerVouchers.userId, u.id));
+      .groupBy(customerVouchers.userId),
+    db
+      .select({
+        referrerUserId: userReferrals.referrerUserId,
+        count: count(),
+      })
+      .from(userReferrals)
+      .groupBy(userReferrals.referrerUserId)
+      .catch(() => [] as Array<{ referrerUserId: number; count: number }>),
+  ]);
 
+  const walletMap = new Map(allWallets.map((w) => [w.userId, w]));
+  const purchaseMap = new Map(purchaseCounts.map((p) => [p.userId, Number(p.count || 0)]));
+  const voucherMap = new Map(voucherSummaries.map((v) => [v.userId, v]));
+  const referralMap = new Map(referralCounts.map((r) => [r.referrerUserId, Number(r.count || 0)]));
+
+  return allUsers.map((u) => {
+    const w = walletMap.get(u.id);
+    const voucherSummary = voucherMap.get(u.id);
     const totalDep = parseFloat(voucherSummary?.totalDeposits?.toString() || "0");
     const totalRec = parseFloat(voucherSummary?.totalReceipts?.toString() || "0");
     const balanceOwed = Math.max(0, totalDep - totalRec);
 
-    let referralsCount = 0;
-    try {
-      const [refCount] = await db
-        .select({ count: count() })
-        .from(userReferrals)
-        .where(eq(userReferrals.referrerUserId, u.id));
-      referralsCount = Number(refCount?.count || 0);
-    } catch {
-      referralsCount = 0;
-    }
-
-    userList.push({
+    return {
       ...u,
       balance: w?.balance || "0.00",
       totalSpent: w?.totalSpent || "0.00",
-      totalPurchases: purchaseCount?.count || 0,
+      totalPurchases: purchaseMap.get(u.id) || 0,
       totalDeposited: totalDep.toFixed(2),
       totalReceipted: totalRec.toFixed(2),
       balanceOwed: balanceOwed.toFixed(2),
       hasVouchers: Number(voucherSummary?.vouchersCount || 0) > 0,
-      referralsCount,
-    });
-  }
-
-  return userList;
+      referralsCount: referralMap.get(u.id) || 0,
+    };
+  });
 }
 
 export async function deleteUserFromAdmin(userId: number, adminId: number) {

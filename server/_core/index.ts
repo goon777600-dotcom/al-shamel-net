@@ -8,6 +8,7 @@ import { registerStorageProxy } from "./storageProxy";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
+import { pingDatabase } from "../db";
 import path from "path";
 import fs from "fs";
 
@@ -46,6 +47,18 @@ async function startServer() {
   }
   app.use("/uploads", express.static(uploadsDir));
 
+  // Fast health & keep-alive endpoint (supports 24/7 uptime monitors like UptimeRobot / cron-job.org)
+  app.get("/api/health", async (req, res) => {
+    const checkDb = req.query.db !== "0";
+    const dbOk = checkDb ? await pingDatabase() : true;
+    res.status(200).json({
+      ok: true,
+      db: dbOk ? "warm" : "warming",
+      uptimeSeconds: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   // tRPC API
   app.use(
     "/api/trpc",
@@ -70,6 +83,35 @@ async function startServer() {
 
   server.listen(port, () => {
     console.log(`Server running on http://localhost:${port}/`);
+
+    // Warm up database connection pool immediately on startup
+    void pingDatabase();
+
+    // Keep MySQL pool & TiDB Cloud Serverless warm 24/7 (every 4 minutes)
+    const dbWarmTimer = setInterval(() => {
+      void pingDatabase();
+    }, 4 * 60 * 1000);
+    dbWarmTimer.unref?.();
+
+    // Self keep-alive ping on Render / cloud hosts (every 9 minutes)
+    const externalUrl = (
+      process.env.RENDER_EXTERNAL_URL ||
+      process.env.KEEP_ALIVE_URL ||
+      (process.env.RENDER ? "https://al-shamel-net.onrender.com" : "")
+    ).replace(/\/$/, "");
+
+    if (externalUrl) {
+      const keepAliveTimer = setInterval(() => {
+        fetch(`${externalUrl}/api/health`)
+          .then((r) => {
+            if (!r.ok) console.warn(`[KeepAlive] Health ping returned ${r.status}`);
+          })
+          .catch((err) => {
+            console.warn("[KeepAlive] Self-ping warning:", err?.message || err);
+          });
+      }, 9 * 60 * 1000);
+      keepAliveTimer.unref?.();
+    }
   });
 }
 
