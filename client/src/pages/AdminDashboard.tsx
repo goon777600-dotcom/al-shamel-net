@@ -1052,7 +1052,14 @@ type NewPackageDraft = Omit<PackageDraft, "id">;
 function PackageManager() {
   const utils = trpc.useUtils();
   const { data: packages = [], isLoading } = trpc.packages.listAdmin.useQuery();
-  const { data: routerProfilesData } = trpc.router.getProfiles.useQuery();
+  const {
+    data: routerProfilesData,
+    refetch: refetchRouterProfiles,
+    isFetching: isFetchingProfiles,
+  } = trpc.userManager.getProfiles.useQuery(undefined, {
+    retry: 1,
+    refetchOnWindowFocus: false,
+  });
   const routerProfiles = routerProfilesData?.profiles || [];
   const [draft, setDraft] = useState<PackageDraft | null>(null);
   const [newDraft, setNewDraft] = useState<NewPackageDraft | null>(null);
@@ -1177,7 +1184,26 @@ function PackageManager() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={startNewPackage} size="sm" className="bg-blue-700 font-black hover:bg-blue-800">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isFetchingProfiles}
+              onClick={async () => {
+                const res = await refetchRouterProfiles();
+                const count = res.data?.profiles?.length || 0;
+                if (count > 0) {
+                  toast.success(`تم سحب ${count} بروفايل بنجاح من اليوزرمانجر!`);
+                } else {
+                  toast.error("تعذر سحب البروفايلات حالياً، تأكد من اتصال الراوتر.");
+                }
+              }}
+              className="border-emerald-300 bg-emerald-50 text-emerald-900 font-black hover:bg-emerald-100 cursor-pointer"
+            >
+              <RefreshCw className={`ml-1.5 h-3.5 w-3.5 ${isFetchingProfiles ? "animate-spin" : ""}`} />
+              {routerProfiles.length > 0 ? `✓ ${routerProfiles.length} بروفايل (تحديث)` : "سحب البروفايلات"}
+            </Button>
+            <Button onClick={startNewPackage} size="sm" className="bg-blue-700 font-black hover:bg-blue-800 cursor-pointer">
               <Plus className="ml-2 h-4 w-4" /> باقة جديدة
             </Button>
           </div>
