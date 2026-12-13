@@ -12,7 +12,7 @@ import LoginCard from "@/components/LoginCard";
 import AnnouncementHero from "@/components/AnnouncementHero";
 import UserManagerSettings from "@/components/UserManagerSettings";
 import InstallPwaBanner from "@/components/InstallPwaBanner";
-import PushNotificationBanner from "@/components/PushNotificationBanner";
+import PushNotificationPrompt, { HeaderPushBellButton } from "@/components/PushNotificationPrompt";
 import WhatsAppShareCard from "@/components/WhatsAppShareCard";
 
 type PackageSize = "small" | "medium" | "large" | "huge";
@@ -80,6 +80,7 @@ export default function Store() {
     } catch {}
   }, []);
   const [topUpOpen, setTopUpOpen] = React.useState(false);
+  const [pushPromptOpen, setPushPromptOpen] = React.useState(false);
   const [successOpen, setSuccessOpen] = React.useState(false);
   const [successData, setSuccessData] = React.useState<{
     pinCode: string;
@@ -190,25 +191,28 @@ export default function Store() {
                 <LogIn className="ml-1.5 h-4 w-4" /> تسجيل الدخول
               </Button>
             ) : (
-              <button
-                type="button"
-                onClick={() => setTopUpOpen(true)}
-                className="group flex items-center gap-2 rounded-2xl border border-amber-300/80 bg-gradient-to-r from-amber-100 via-amber-50 to-white px-3 py-1.5 shadow-sm transition hover:border-amber-400 hover:shadow active:scale-95 cursor-pointer select-none"
-                title="اضغط لشحن المحفظة فوراً"
-              >
-                <span className="pointer-events-none flex h-7 w-7 items-center justify-center rounded-xl bg-amber-400 text-xs font-black text-slate-950 shadow-xs">
-                  💰
-                </span>
-                <div className="pointer-events-none text-right">
-                  <p className="text-[10px] font-bold text-amber-900 leading-none">المحفظة</p>
-                  <p className="text-xs font-black text-slate-950 leading-tight">
-                    {wallet ? formatPrice(wallet.balance) : "0"} ر.ي
-                  </p>
-                </div>
-                <span className="pointer-events-none rounded-lg bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950 group-hover:bg-amber-300">
-                  + شحن
-                </span>
-              </button>
+              <>
+                <HeaderPushBellButton onClick={() => setPushPromptOpen(true)} />
+                <button
+                  type="button"
+                  onClick={() => setTopUpOpen(true)}
+                  className="group flex items-center gap-2 rounded-2xl border border-amber-300/80 bg-gradient-to-r from-amber-100 via-amber-50 to-white px-3 py-1.5 shadow-sm transition hover:border-amber-400 hover:shadow active:scale-95 cursor-pointer select-none"
+                  title="اضغط لشحن المحفظة فوراً"
+                >
+                  <span className="pointer-events-none flex h-7 w-7 items-center justify-center rounded-xl bg-amber-400 text-xs font-black text-slate-950 shadow-xs">
+                    💰
+                  </span>
+                  <div className="pointer-events-none text-right">
+                    <p className="text-[10px] font-bold text-amber-900 leading-none">المحفظة</p>
+                    <p className="text-xs font-black text-slate-950 leading-tight">
+                      {wallet ? formatPrice(wallet.balance) : "0"} ر.ي
+                    </p>
+                  </div>
+                  <span className="pointer-events-none rounded-lg bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950 group-hover:bg-amber-300">
+                    + شحن
+                  </span>
+                </button>
+              </>
             )}
             <div className="hidden items-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-3 py-2 text-[11px] font-black text-emerald-800 shadow-xs sm:flex">
               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -342,7 +346,12 @@ export default function Store() {
               </Card>
             )}
 
-            {user && <PushNotificationBanner />}
+            {user && (
+              <PushNotificationPrompt
+                forceOpen={pushPromptOpen}
+                onCloseForceOpen={() => setPushPromptOpen(false)}
+              />
+            )}
             {user && <WhatsAppShareCard />}
 
             <Tabs id="packages-list" value={category} onValueChange={value => setCategory(value as "card" | "subscription")} className="mt-6 scroll-mt-4">
