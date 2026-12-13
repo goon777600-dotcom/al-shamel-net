@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Phone, MessageCircle, MapPin, Clock, CircleHelp, CreditCard, ShieldCheck } from "lucide-react";
 import TopUpModal from "@/components/TopUpModal";
+import NetworkServicesSection from "@/components/NetworkServicesSection";
 import { trpc } from "@/lib/trpc";
 
 const whatsappUrl = "https://wa.me/967777600474";
@@ -48,6 +49,8 @@ export default function Support() {
       </section>
 
       <section className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2"><ContactCard tone="emerald" title="واتساب الدعم" description="الأسرع لإرسال إشعار التحويل أو طلب مساعدة." icon={MessageCircle} number="+967 777 600 474" action="فتح واتساب" onClick={openWhatsApp} /><ContactCard tone="blue" title="اتصال مباشر" description="تواصل معنا صوتياً عند الحاجة إلى مساعدة عاجلة." icon={Phone} number="+967 777 600 474" action="اتصل الآن" onClick={callSupport} /></section>
+
+      <NetworkServicesSection />
 
       <section className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2"><Card className="border-rose-100 bg-white p-5 shadow-sm"><div className="flex gap-3"><div className="grid h-11 w-11 place-items-center rounded-2xl bg-rose-50 text-rose-600"><MapPin className="h-5 w-5" /></div><div><h2 className="font-black text-slate-950">الموقع الرئيسي</h2><p className="mt-1 text-sm font-bold text-slate-700">يافع - الصعيد</p><p className="mt-1 text-xs text-slate-500">الفرع الرئيسي وخدمة الكاش</p></div></div></Card><Card className="border-violet-100 bg-white p-5 shadow-sm"><div className="flex gap-3"><div className="grid h-11 w-11 place-items-center rounded-2xl bg-violet-50 text-violet-600"><Clock className="h-5 w-5" /></div><div><h2 className="font-black text-slate-950">ساعات العمل</h2><p className="mt-1 text-sm font-bold text-slate-700">8:00 صباحاً - 10:00 مساءً</p><p className="mt-1 text-xs text-slate-500">طوال أيام الأسبوع</p></div></div></Card></section>
 

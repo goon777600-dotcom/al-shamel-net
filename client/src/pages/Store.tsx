@@ -14,6 +14,7 @@ import UserManagerSettings from "@/components/UserManagerSettings";
 import InstallPwaBanner from "@/components/InstallPwaBanner";
 import PushNotificationPrompt, { HeaderPushBellButton } from "@/components/PushNotificationPrompt";
 import WhatsAppShareCard from "@/components/WhatsAppShareCard";
+import NetworkServicesSection from "@/components/NetworkServicesSection";
 
 type PackageSize = "small" | "medium" | "large" | "huge";
 
@@ -388,6 +389,8 @@ export default function Store() {
                 />
               </TabsContent>
             </Tabs>
+
+            <NetworkServicesSection compact />
           </>
         )}
 
