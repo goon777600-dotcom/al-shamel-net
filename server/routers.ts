@@ -1041,6 +1041,24 @@ export const appRouter = router({
           totalCustomersNotified: campaignRecord.totalCustomersNotified,
         };
       }),
+    getFridaySchedule: adminProcedure.query(async () => {
+      const { getFridayDuaSchedule } = await import("./fridayScheduler");
+      return await getFridayDuaSchedule();
+    }),
+    updateFridaySchedule: adminProcedure
+      .input(
+        z.object({
+          isEnabled: z.boolean(),
+          yemenHour: z.number().int().min(0).max(23),
+          yemenMinute: z.number().int().min(0).max(59),
+          customTitle: z.string().max(160).nullable().optional(),
+          customBody: z.string().max(500).nullable().optional(),
+        })
+      )
+      .mutation(async ({ input }) => {
+        const { updateFridayDuaSchedule } = await import("./fridayScheduler");
+        return await updateFridayDuaSchedule(input);
+      }),
   }),
 
   referrals: router({

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,40 +13,128 @@ import {
   CheckCircle2,
   BellRing,
   RefreshCw,
+  CalendarClock,
+  Power,
 } from "lucide-react";
 import { toast } from "sonner";
 
-const PROMO_TEMPLATES = [
+type TemplateCategory = "friday" | "ramadan" | "offers";
+
+interface PromoTemplate {
+  id: string;
+  category: TemplateCategory;
+  badge: string;
+  title: string;
+  body: string;
+}
+
+const PROMO_TEMPLATES: PromoTemplate[] = [
+  // 1. Friday & Duas
+  {
+    id: "friday_blessed",
+    category: "friday",
+    badge: "🕌 دعاء صباح الجمعة",
+    title: "🕌 جمعة مباركة من الشامل لخدمات الإنترنت",
+    body: "اللهم في يوم الجمعة اكتب لعملائنا الكرام الرزق الواسع، والشفاء العاجل، والفرج القريب، وبارك لهم في أهاليهم وأعمالهم. لا تنسوا سورة الكهف والصلاة على النبي ﷺ 🤲",
+  },
+  {
+    id: "friday_kahf",
+    category: "friday",
+    badge: "📿 تذكير الكهف والصلاة على النبي",
+    title: "✨ نور ما بين الجمعتين",
+    body: "تذكير لطيف من الشامل: قراءة سورة الكهف والإكثار من الصلاة على الحبيب محمد ﷺ في يوم الجمعة المبارك. جمعة طيبة ومباركة للجميع 🌿",
+  },
+  {
+    id: "friday_asr",
+    category: "friday",
+    badge: "🌅 ساعة استجابة (عصر الجمعة)",
+    title: "🤲 ساعة إجابة لا تفوّتها",
+    body: "آخر ساعة من عصر يوم الجمعة فيها ساعة لا يوافقها عبد مسلم يسأل الله شيئاً إلا أعطاه إياه — اذكرونا ومن تحبون في دعواتكم. تقبل الله منا ومنكم 🌙",
+  },
+  {
+    id: "rizq_dua",
+    category: "friday",
+    badge: "🌿 دعاء تيسير الرزق",
+    title: "🌿 دعاء الصباح والبركة في الرزق",
+    body: "اللهم ارزقنا رزقاً حلالاً طيباً مباركاً فيه، وبارك لنا في يومنا وأهلنا وأعمالنا، واكفنا بحلالك عن حرامك. يوم سعيد ومبارك من فريق الشامل ✨",
+  },
+
+  // 2. Ramadan & Eid
+  {
+    id: "ramadan_welcome",
+    category: "ramadan",
+    badge: "🌙 تهنئة شهر رمضان",
+    title: "🌙 مبارك عليكم شهر رمضان الكريم!",
+    body: "تتقدم إدارة الشامل لخدمات الإنترنت بأطيب التهاني بمناسبة حلول شهر رمضان المبارك، أعاده الله علينا وعليكم بالخير واليمن والبركات وتقبل صيامكم وقيامكم 🤲✨",
+  },
+  {
+    id: "ramadan_iftar",
+    category: "ramadan",
+    badge: "🌅 دعاء قبل الإفطار",
+    title: "🌙 تذكير بدعاء الصائم قبل الإفطار",
+    body: "دعوة الصائم عند فطره لا تُرد! اللهم لك صمنا وعلى رزقك أفطرنا، ذهب الظمأ وابتلت العروق وثبت الأجر إن شاء الله. تقبل الله طاعاتكم من الشامل نت 🤲",
+  },
+  {
+    id: "ramadan_last10",
+    category: "ramadan",
+    badge: "✨ العشر الأواخر",
+    title: "✨ نفحات العشر الأواخر وليلة القدر",
+    body: "اللهم إنك عفو تحب العفو فاعفُ عنا — اغتنموا هذه الليالي المباركة بالذكر والدعاء. نسأل الله أن يكتب لنا ولكم أجر ليلة القدر 🌙",
+  },
+  {
+    id: "eid_offer",
+    category: "ramadan",
+    badge: "🎉 تهنئة العيد + عرض",
+    title: "🎉 عيدكم مبارك وعساكم من عواده!",
+    body: "كل عام وأنتم بألف خير من أسرة الشامل لخدمات الإنترنت! وبمناسبة العيد السعيد تابعوا عروضنا الخاصة والمميزة داخل التطبيق الآن 🎁✨",
+  },
+
+  // 3. Offers & Ads
   {
     id: "price_drop_24h",
+    category: "offers",
     badge: "🔥 تخفيض 24 ساعة",
     title: "🔥 عرض خاص لمدة 24 ساعة فقط!",
     body: "بشرى سارة من الشامل نت! تم تخفيض أسعار باقات وكروت الإنترنت لمدة 24 ساعة فقط — سارع بالشراء من محفظتك الآن قبل انتهاء العرض!",
   },
   {
     id: "topup_gift",
+    category: "offers",
     badge: "🎁 هدية شحن",
     title: "🎁 هدية مجانية عند شحن محفظتك اليوم!",
     body: "اشحن محفظتك اليوم في تطبيق الشامل واحصل على رصيد هدية مجاني! افتح التطبيق وارفع طلب الشحن الآن.",
   },
   {
     id: "new_packages",
+    category: "offers",
     badge: "⚡ باقات جديدة",
     title: "⚡ باقات جديدة ومميزة في الشامل نت!",
     body: "أضفنا باقات إنترنت جديدة بأسعار منافسة وسرعة عالية — افتح تطبيق الشامل الآن وتصفح أحدث الكروت!",
   },
   {
-    id: "weekend_offer",
-    badge: "🌙 عرض الجمعة",
-    title: "🌙 جمعة مباركة وعروض خاصة من الشامل!",
-    body: "جمعة مباركة لعملائنا الكرام! لا تفوّت عروض نهاية الأسبوع الخاصة داخل تطبيق الشامل لخدمات الإنترنت.",
+    id: "important_notice",
+    category: "offers",
+    badge: "📢 تنبيه للعملاء",
+    title: "📢 تنبيه هام من إدارة الشامل",
+    body: "عملاءنا الكرام، نود إعلامكم بالتحديثات الجديدة في الشبكة — نتمنى لكم تجربة إنترنت سريعة ومستقرة دائماً. للتواصل: 777600474",
   },
+];
+
+const FRIDAY_TIME_PRESETS = [
+  { label: "9:30 صباحاً (الكهف والجمعة)", hour: 9, minute: 30 },
+  { label: "11:00 صباحاً (قبل الصلاة)", hour: 11, minute: 0 },
+  { label: "4:30 عصراً (ساعة الاستجابة)", hour: 16, minute: 30 },
 ];
 
 export default function AdminBroadcastPromo() {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [includeAdminCopy, setIncludeAdminCopy] = useState(true);
+  const [activeCategory, setActiveCategory] = useState<TemplateCategory>("friday");
+
+  // Friday Auto-Dua Scheduler State
+  const [fridayHour, setFridayHour] = useState(9);
+  const [fridayMinute, setFridayMinute] = useState(30);
 
   const {
     data: stats,
@@ -54,10 +142,36 @@ export default function AdminBroadcastPromo() {
     isFetching,
   } = trpc.pushNotifications.getBroadcastStats.useQuery();
 
+  const {
+    data: fridaySchedule,
+    refetch: refetchFridaySchedule,
+  } = trpc.pushNotifications.getFridaySchedule.useQuery();
+
+  useEffect(() => {
+    if (fridaySchedule) {
+      setFridayHour(fridaySchedule.yemenHour);
+      setFridayMinute(fridaySchedule.yemenMinute);
+    }
+  }, [fridaySchedule]);
+
+  const updateFridayMutation = trpc.pushNotifications.updateFridaySchedule.useMutation({
+    onSuccess: (updated) => {
+      toast.success(
+        updated.isEnabled
+          ? `🕌 تم تفعيل دعاء الجمعة التلقائي! سيُرسل كل جمعة الساعة ${formatYemenTime(updated.yemenHour, updated.yemenMinute)} بتوقيت اليمن.`
+          : "⏸️ تم إيقاف الإرسال التلقائي لدعاء الجمعة مؤقتاً."
+      );
+      void refetchFridaySchedule();
+    },
+    onError: (err) => {
+      toast.error(err.message || "تعذر حفظ إعدادات دعاء الجمعة التلقائي.");
+    },
+  });
+
   const sendBroadcastMutation = trpc.pushNotifications.sendBroadcast.useMutation({
     onSuccess: (res) => {
       toast.success(
-        `📢 تم إرسال الإشعار الترويجي بنجاح! وصل فوراً إلى ${res.deliveredPushCount} جهاز على شاشة القفل، وداخل التطبيق لـ ${res.totalCustomersNotified} عميل.`
+        `📢 تم إرسال الإشعار بنجاح! وصل فوراً إلى ${res.deliveredPushCount} جهاز على شاشة القفل، وداخل التطبيق لـ ${res.totalCustomersNotified} عميل.`
       );
       setTitle("");
       setBody("");
@@ -68,10 +182,36 @@ export default function AdminBroadcastPromo() {
     },
   });
 
-  const handleApplyTemplate = (tpl: (typeof PROMO_TEMPLATES)[number]) => {
+  const formatYemenTime = (hour: number, minute: number) => {
+    const suffix = hour >= 12 ? "مساءً / عصراً" : "صباحاً";
+    const h12 = hour % 12 === 0 ? 12 : hour % 12;
+    const minStr = String(minute).padStart(2, "0");
+    return `${h12}:${minStr} ${suffix}`;
+  };
+
+  const handleApplyTemplate = (tpl: PromoTemplate) => {
     setTitle(tpl.title);
     setBody(tpl.body);
     toast.info(`تم تعبئة قالب «${tpl.badge}» — يمكنك تعديل النص أو الإرسال مباشرة.`);
+  };
+
+  const handleToggleFridayAuto = () => {
+    const nextEnabled = !fridaySchedule?.isEnabled;
+    updateFridayMutation.mutate({
+      isEnabled: nextEnabled,
+      yemenHour: fridayHour,
+      yemenMinute: fridayMinute,
+    });
+  };
+
+  const handleChangeFridayPreset = (hour: number, minute: number) => {
+    setFridayHour(hour);
+    setFridayMinute(minute);
+    updateFridayMutation.mutate({
+      isEnabled: fridaySchedule?.isEnabled ?? true,
+      yemenHour: hour,
+      yemenMinute: minute,
+    });
   };
 
   const handleSend = (e: React.FormEvent) => {
@@ -79,11 +219,11 @@ export default function AdminBroadcastPromo() {
     const cleanTitle = title.trim();
     const cleanBody = body.trim();
     if (cleanTitle.length < 2) {
-      toast.error("يرجى كتابة عنوان للإشعار الترويجي.");
+      toast.error("يرجى كتابة عنوان للإشعار.");
       return;
     }
     if (cleanBody.length < 4) {
-      toast.error("يرجى كتابة نص الإشعار الترويجي.");
+      toast.error("يرجى كتابة نص الإشعار.");
       return;
     }
 
@@ -100,6 +240,8 @@ export default function AdminBroadcastPromo() {
     });
   };
 
+  const filteredTemplates = PROMO_TEMPLATES.filter((t) => t.category === activeCategory);
+
   return (
     <Card
       dir="rtl"
@@ -114,14 +256,14 @@ export default function AdminBroadcastPromo() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-black text-slate-950">
-                إرسال إشعار ترويجي جماعي لجميع العملاء
+                مركز الإشعارات الجماعية (أدعية · مناسبات · عروض)
               </h2>
               <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-black text-amber-900 border border-amber-300">
-                🔥 تسويق فوري
+                📢 تواصل فوري
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-600 font-medium">
-              أعلن عن تخفيض الأسعار لمدة 24 ساعة أو أي عرض جديد ليصل برنة واهتزاز إلى شاشات هواتف عملائك فوراً.
+              أرسل دعاء يوم الجمعة وتهاني رمضان أو أعلن عن تخفيض الأسعار لتصل برنة واهتزاز إلى هواتف عملائك فوراً.
             </p>
           </div>
         </div>
@@ -149,14 +291,144 @@ export default function AdminBroadcastPromo() {
         </div>
       </div>
 
-      {/* Quick Templates */}
+      {/* Automatic Weekly Friday Dua Scheduler Box */}
+      <div
+        className={`mb-5 rounded-2xl border p-4 transition ${
+          fridaySchedule?.isEnabled
+            ? "border-emerald-300 bg-gradient-to-l from-emerald-50 via-white to-teal-50/70 shadow-sm"
+            : "border-slate-200 bg-slate-50/70"
+        }`}
+      >
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-start gap-3">
+            <div
+              className={`rounded-2xl p-2.5 shadow-sm shrink-0 ${
+                fridaySchedule?.isEnabled
+                  ? "bg-emerald-600 text-white"
+                  : "bg-slate-200 text-slate-600"
+              }`}
+            >
+              <CalendarClock className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-black text-slate-950">
+                  🕌 دعاء الجمعة التلقائي كل أسبوع (بتوقيت اليمن)
+                </h3>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-black ${
+                    fridaySchedule?.isEnabled
+                      ? "bg-emerald-100 text-emerald-900 border border-emerald-300"
+                      : "bg-slate-200 text-slate-700"
+                  }`}
+                >
+                  {fridaySchedule?.isEnabled ? "✅ مفعّل تلقائياً" : "⏸️ متوقف"}
+                </span>
+              </div>
+              <p className="mt-1 text-xs font-medium text-slate-600 leading-relaxed">
+                {fridaySchedule?.isEnabled
+                  ? `يرسل السيرفر تلقائياً دعاءً جميلاً متجدّداً كل يوم جمعة الساعة ${formatYemenTime(fridayHour, fridayMinute)} بدون أي تدخل منك.`
+                  : "فعّل هذا الخيار ليرسل التطبيق تلقائياً دعاءً وتذكيراً مباركاً لجميع عملائك كل يوم جمعة."}
+              </p>
+              {fridaySchedule?.lastSentDateYemen && (
+                <p className="mt-1 text-[11px] font-bold text-emerald-700">
+                  ✓ آخر إرسال تلقائي كان بتاريخ: {fridaySchedule.lastSentDateYemen}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleToggleFridayAuto}
+            disabled={updateFridayMutation.isPending}
+            className={`h-9 px-4 text-xs font-black shrink-0 cursor-pointer transition active:scale-95 ${
+              fridaySchedule?.isEnabled
+                ? "bg-rose-600 hover:bg-rose-700 text-white"
+                : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-md"
+            }`}
+          >
+            <Power className="ml-1.5 h-3.5 w-3.5" />
+            {updateFridayMutation.isPending
+              ? "جارٍ الحفظ…"
+              : fridaySchedule?.isEnabled
+              ? "إيقاف التلقائي"
+              : "تشغيل دعاء الجمعة التلقائي 🕌"}
+          </Button>
+        </div>
+
+        {/* Time Selector Presets */}
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200/70 pt-3">
+          <span className="text-[11px] font-black text-slate-700">⏰ وقت الإرسال يوم الجمعة:</span>
+          {FRIDAY_TIME_PRESETS.map((preset) => {
+            const isSelected = fridayHour === preset.hour && fridayMinute === preset.minute;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                disabled={updateFridayMutation.isPending}
+                onClick={() => handleChangeFridayPreset(preset.hour, preset.minute)}
+                className={`rounded-xl border px-3 py-1 text-[11px] font-black transition cursor-pointer ${
+                  isSelected
+                    ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
+                    : "border-slate-200 bg-white text-slate-700 hover:border-emerald-400 hover:bg-emerald-50"
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Categorized Quick Templates Library */}
       <div className="mb-5 rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5">
-        <p className="mb-2.5 flex items-center gap-1.5 text-xs font-black text-slate-800">
-          <Sparkles className="h-4 w-4 text-amber-500" />
-          قوالب إعلانية جاهزة بضغطة زر (يمكنك تعديلها قبل الإرسال):
-        </p>
+        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="flex items-center gap-1.5 text-xs font-black text-slate-800">
+            <Sparkles className="h-4 w-4 text-amber-500" />
+            مكتبة القوالب الجاهزة بضغطة زر (يمكنك التعديل قبل الإرسال):
+          </p>
+
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 text-[11px] font-black">
+            <button
+              type="button"
+              onClick={() => setActiveCategory("friday")}
+              className={`rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                activeCategory === "friday"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "text-slate-700 hover:bg-emerald-50"
+              }`}
+            >
+              🕌 الجمعة والأدعية
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveCategory("ramadan")}
+              className={`rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                activeCategory === "ramadan"
+                  ? "bg-indigo-600 text-white shadow-xs"
+                  : "text-slate-700 hover:bg-indigo-50"
+              }`}
+            >
+              🌙 رمضان والأعياد
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveCategory("offers")}
+              className={`rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                activeCategory === "offers"
+                  ? "bg-amber-500 text-slate-950 shadow-xs"
+                  : "text-slate-700 hover:bg-amber-50"
+              }`}
+            >
+              🔥 العروض والإعلانات
+            </button>
+          </div>
+        </div>
+
         <div className="flex flex-wrap gap-2">
-          {PROMO_TEMPLATES.map((tpl) => (
+          {filteredTemplates.map((tpl) => (
             <button
               key={tpl.id}
               type="button"
@@ -181,14 +453,14 @@ export default function AdminBroadcastPromo() {
               onChange={(e) => setTitle(e.target.value)}
               maxLength={120}
               required
-              placeholder="مثال: 🔥 تخفيض خاص لمدة 24 ساعة فقط!"
+              placeholder="اختر قالباً من الأعلى أو اكتب عنوانك هنا..."
               className="h-11 bg-white font-bold text-slate-900"
             />
           </div>
 
           <div>
             <label className="mb-1 block text-xs font-black text-slate-800">
-              تفاصيل العرض أو الرسالة <span className="text-rose-600">*</span>
+              نص الدعاء أو العرض <span className="text-rose-600">*</span>
             </label>
             <textarea
               value={body}
@@ -196,7 +468,7 @@ export default function AdminBroadcastPromo() {
               maxLength={500}
               rows={3}
               required
-              placeholder="اكتب تفاصيل العرض هنا (مثال: تم تخفيض أسعار جميع الكروت لمدة 24 ساعة، افتح التطبيق واشترِ الآن!)"
+              placeholder="اكتب الدعاء أو التهنئة أو تفاصيل العرض هنا..."
               className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
             />
           </div>
@@ -208,7 +480,7 @@ export default function AdminBroadcastPromo() {
               onChange={(e) => setIncludeAdminCopy(e.target.checked)}
               className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
             />
-            <span>إرسال نسخة تجريبية لجوال المدير أيضاً للتأكد من وصول الإشعار</span>
+            <span>إرسال نسخة لجوال المدير أيضاً للتأكد من وصول الإشعار</span>
           </label>
 
           <Button
@@ -219,7 +491,7 @@ export default function AdminBroadcastPromo() {
             <Send className="ml-2 h-4 w-4" />
             {sendBroadcastMutation.isPending
               ? "جارٍ إرسال الإشعار لجميع العملاء…"
-              : "إرسال الإشعار الترويجي لجميع العملاء الآن 📢"}
+              : "إرسال الإشعار لجميع العملاء الآن 📢"}
           </Button>
         </div>
 
@@ -245,16 +517,16 @@ export default function AdminBroadcastPromo() {
                   <span>الآن</span>
                 </div>
                 <p className="text-xs font-black text-white leading-snug">
-                  {title.trim() || "🔥 عنوان العرض سيظهر هنا…"}
+                  {title.trim() || "🕌 عنوان الدعاء أو العرض سيظهر هنا…"}
                 </p>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-200">
-                  {body.trim() || "تفاصيل الإعلان أو تخفيض الـ 24 ساعة ستظهر للعميل هنا فور الإرسال."}
+                  {body.trim() || "نص التذكير أو التهنئة أو العرض الترويجي سيظهر للعميل بهذا الشكل الجميل."}
                 </p>
               </div>
             </div>
 
             <p className="mt-3 text-[10px] text-blue-200/80 leading-relaxed">
-              💡 عند ضغط العميل على هذا الإشعار في جواله، يفتح له التطبيق مباشرة على صفحة الباقات والأسعار المخفّضة!
+              💡 نصيحة: التنويع بين دعاء الجمعة المبارك والعروض الحقيقية يجعل عملاءك يحبّون إشعارات الشامل ويبقونها مفعّلة دائماً.
             </p>
           </div>
         </div>
@@ -265,7 +537,7 @@ export default function AdminBroadcastPromo() {
         <div className="mt-6 border-t border-slate-200 pt-4">
           <h3 className="mb-3 flex items-center gap-1.5 text-xs font-black text-slate-800">
             <Clock className="h-4 w-4 text-blue-600" />
-            سجل آخر الحملات والإشعارات المرسلة:
+            سجل آخر الإشعارات المرسلة (يدوية وتلقائية):
           </h3>
           <div className="space-y-2">
             {stats.recentCampaigns.slice(0, 5).map((camp) => (

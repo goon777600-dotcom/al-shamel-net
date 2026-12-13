@@ -9,6 +9,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { pingDatabase } from "../db";
+import { startFridayDuaScheduler } from "../fridayScheduler";
 import path from "path";
 import fs from "fs";
 
@@ -86,6 +87,9 @@ async function startServer() {
 
     // Warm up database connection pool immediately on startup
     void pingDatabase();
+
+    // Start weekly automatic Friday dua notification scheduler (Yemen time UTC+3)
+    startFridayDuaScheduler();
 
     // Keep MySQL pool & TiDB Cloud Serverless warm 24/7 (every 4 minutes)
     const dbWarmTimer = setInterval(() => {

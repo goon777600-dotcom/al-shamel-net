@@ -250,3 +250,21 @@ export const userReferrals = mysqlTable("user_referrals", {
 export type UserReferral = typeof userReferrals.$inferSelect;
 export type InsertUserReferral = typeof userReferrals.$inferInsert;
 
+// Automated recurring broadcast schedules (e.g. weekly Friday dua in Yemen time)
+export const broadcastSchedules = mysqlTable("broadcast_schedules", {
+  id: int("id").autoincrement().primaryKey(),
+  scheduleKey: varchar("scheduleKey", { length: 60 }).notNull().unique(),
+  isEnabled: boolean("isEnabled").default(false).notNull(),
+  yemenHour: int("yemenHour").default(9).notNull(),
+  yemenMinute: int("yemenMinute").default(30).notNull(),
+  rotationIndex: int("rotationIndex").default(0).notNull(),
+  customTitle: varchar("customTitle", { length: 160 }),
+  customBody: text("customBody"),
+  lastSentDateYemen: varchar("lastSentDateYemen", { length: 20 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type BroadcastSchedule = typeof broadcastSchedules.$inferSelect;
+export type InsertBroadcastSchedule = typeof broadcastSchedules.$inferInsert;
+
