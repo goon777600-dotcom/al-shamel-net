@@ -404,8 +404,38 @@ export function parseDataLimitToBytes(dataLimitStr?: string | null): number | un
   return Math.round(val);
 }
 
+export type RouterUnavailableReason =
+  | "router_offline"
+  | "profiles_empty"
+  | "profile_missing"
+  | "profile_unconfigured"
+  | "card_sync_failed";
+
+export class RouterUnavailableError extends Error {
+  public readonly reason: RouterUnavailableReason;
+  public readonly technicalDetail: string;
+
+  constructor(
+    customerMessage: string,
+    reason: RouterUnavailableReason = "router_offline",
+    technicalDetail = ""
+  ) {
+    super(customerMessage);
+    this.name = "RouterUnavailableError";
+    this.reason = reason;
+    this.technicalDetail = technicalDetail;
+  }
+}
+
+export const CUSTOMER_ROUTER_APOLOGY_MESSAGE =
+  "نعتذر منك عميلنا العزيز، خدمة التفعيل التلقائي للكرت متوقفة مؤقتاً للصيانة أو لانقطاع الاتصال بالراوتر. نطمئنك أنه لم يتم خصم أي مبلغ من رصيد محفظتك أبداً.";
+
 /**
- * Create a new card directly inside MikroTik User Manager or Hotspot
+ * Create a new card directly inside MikroTik User Manager or Hotspot.
+ * Strictly verifies BEFORE generating any card that:
+ * 1) The router API is live & connected right now.
+ * 2) Live profiles can be fetched from the router.
+ * 3) For store packages (packageId > 0), the package's profile exists on the live router.
  */
 export async function createCardDirectlyInUserManager(options: {
   packageId: number;
@@ -422,21 +452,55 @@ export async function createCardDirectlyInUserManager(options: {
   loginUrl: string;
 }> {
   const router = await getActiveRouterConfig();
-  const pinCode = generateSecurePinCode(); // Generate clean numeric PIN (e.g. 8 digits)
   const cardPassword = ""; // In Yemeni networks, username is PIN and password is empty
 
-  let syncedToRouter = false;
-  let routerMessage: string | undefined;
-
   const mode = router.mode === "usermanager_v7" ? "v7" : "v6";
-  const profileName = options.routerProfileName?.trim().replace(/\s+/g, " ") || undefined;
+  const requestedProfile = options.routerProfileName?.trim().replace(/\s+/g, " ") || undefined;
+  const requireConfiguredProfile = options.packageId > 0;
 
-  const executeAddCard = async (client: RouterosClient) => {
+  if (requireConfiguredProfile && !requestedProfile) {
+    throw new RouterUnavailableError(
+      CUSTOMER_ROUTER_APOLOGY_MESSAGE,
+      "profile_unconfigured",
+      `الباقة (${options.packageName}) غير مربوطة ببروفايل في الراوتر.`
+    );
+  }
+
+  const verifyAndCreateOnClient = async (client: RouterosClient) => {
+    // Step 1: Verify live router + live profiles BEFORE generating or saving any card
+    const available = await client.getAllAvailableProfiles();
+    if (!available.profiles || available.profiles.length === 0) {
+      throw new RouterUnavailableError(
+        CUSTOMER_ROUTER_APOLOGY_MESSAGE,
+        "profiles_empty",
+        "الراوتر متصل لكن قائمة البروفايلات في اليوزرمانجر فارغة أو تعذر قراءتها."
+      );
+    }
+
+    let resolvedProfile = requestedProfile;
+    if (requestedProfile) {
+      const normalizedTarget = requestedProfile.toLowerCase();
+      const matched = available.profiles.find(
+        (p) => p.name.trim().replace(/\s+/g, " ").toLowerCase() === normalizedTarget
+      );
+      if (!matched) {
+        throw new RouterUnavailableError(
+          CUSTOMER_ROUTER_APOLOGY_MESSAGE,
+          "profile_missing",
+          `البروفايل (${requestedProfile}) غير موجود حالياً في بروفايلات الراوتر المتصلة.`
+        );
+      }
+      resolvedProfile = matched.name;
+    }
+
+    // Step 2: Only now generate PIN and create real card inside MikroTik
+    const pinCode = generateSecurePinCode();
+
     if (router.mode === "hotspot") {
       await client.addHotspotCard({
         username: pinCode,
         password: cardPassword,
-        profileName,
+        profileName: resolvedProfile,
         timeLimit: options.timeLimit || undefined,
         dataLimitBytes: parseDataLimitToBytes(options.dataLimit),
         comment: `Al-Shamel Store user#${options.userId} - ${options.packageName}`,
@@ -447,7 +511,7 @@ export async function createCardDirectlyInUserManager(options: {
         {
           username: pinCode,
           password: cardPassword,
-          profileName,
+          profileName: resolvedProfile,
           comment: `Al-Shamel Store user#${options.userId} - ${options.packageName}`,
           timeLimit: options.timeLimit || undefined,
           dataLimitBytes: parseDataLimitToBytes(options.dataLimit),
@@ -455,43 +519,57 @@ export async function createCardDirectlyInUserManager(options: {
         router.customer || "admin"
       );
     }
+
+    return {
+      pinCode,
+      routerMessage: `تم إنشاء الكرت بنجاح داخل اليوزر مانجر بروفايل (${resolvedProfile || "افتراضي"})`,
+    };
   };
 
+  let created: { pinCode: string; routerMessage: string } | null = null;
+
   try {
-    // 1. Instant execution using persistent warm connection (~100-200ms)
+    // 1. Instant execution using persistent warm connection
     const client = await getSharedRouterosClient();
-    await executeAddCard(client);
-    syncedToRouter = true;
-    routerMessage = `تم إنشاء الكرت بنجاح داخل اليوزر مانجر بروفايل (${profileName || "افتراضي"})`;
+    created = await verifyAndCreateOnClient(client);
   } catch (err: any) {
+    if (err instanceof RouterUnavailableError && (err.reason === "profile_missing" || err.reason === "profile_unconfigured")) {
+      throw err;
+    }
+
     console.warn("[UserManager] Warm client failed, retrying with fresh connection:", err.message);
     try {
       // 2. Fallback: reconnect and retry once if socket dropped
       resetSharedRouterosClient();
       const freshClient = await getSharedRouterosClient(true);
-      await executeAddCard(freshClient);
-      syncedToRouter = true;
-      routerMessage = `تم إنشاء الكرت بنجاح داخل اليوزر مانجر بروفايل (${profileName || "افتراضي"})`;
+      created = await verifyAndCreateOnClient(freshClient);
     } catch (retryErr: any) {
+      if (retryErr instanceof RouterUnavailableError) {
+        throw retryErr;
+      }
       console.error("[UserManager] Direct router card creation failed:", retryErr.message);
       // Strictly fail: NEVER issue an offline or fake card to a customer!
-      throw new Error(
-        `تعذر الاتصال براوتر الشبكة لإنشاء وتفعيل الكرت (${retryErr.message || "انتهت المهلة"}). لم يتم خصم أي رصيد من محفظتك. يرجى المحاولة بعد قليل.`
+      throw new RouterUnavailableError(
+        CUSTOMER_ROUTER_APOLOGY_MESSAGE,
+        "router_offline",
+        retryErr.message || "تعذر الاتصال بمنفذ الراوتر"
       );
     }
   }
 
-  if (!syncedToRouter) {
-    throw new Error(
-      "تعذر تأكيد ربط الكرت بالراوتر. لم يتم خصم أي رصيد من محفظتك."
+  if (!created || !created.pinCode) {
+    throw new RouterUnavailableError(
+      CUSTOMER_ROUTER_APOLOGY_MESSAGE,
+      "card_sync_failed",
+      "لم يتم تأكيد إنشاء الكرت من الراوتر."
     );
   }
 
   return {
-    pinCode,
+    pinCode: created.pinCode,
     cardPassword,
     syncedToRouter: true,
-    routerMessage,
+    routerMessage: created.routerMessage,
     loginUrl: router.loginUrl || "http://100.100.100.1",
   };
 }

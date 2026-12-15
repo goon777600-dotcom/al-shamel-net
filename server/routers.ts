@@ -66,6 +66,8 @@ import {
   saveRouterConfig,
   testUserManagerConnection,
   fetchAvailableProfiles,
+  RouterUnavailableError,
+  CUSTOMER_ROUTER_APOLOGY_MESSAGE,
 } from "./userManager";
 
 const packageAdminInput = z.object({
@@ -509,20 +511,61 @@ export const appRouter = router({
             throw new Error("رصيدك الحالي غير كافٍ لإتمام عملية الشراء. يرجى شحن المحفظة أولاً.");
           }
 
-          // Create card directly in MikroTik User Manager / Hotspot
-          const cardResult = await createCardDirectlyInUserManager({
-            packageId: pkg.id,
-            packageName: pkg.name,
-            routerProfileName: pkg.routerProfileName,
-            timeLimit: pkg.timeLimit,
-            dataLimit: pkg.dataLimit,
-            userId: ctx.user.id,
-          });
+          // Create card directly in MikroTik User Manager / Hotspot (strictly requires live router & live profile)
+          let cardResult: Awaited<ReturnType<typeof createCardDirectlyInUserManager>>;
+          try {
+            cardResult = await createCardDirectlyInUserManager({
+              packageId: pkg.id,
+              packageName: pkg.name,
+              routerProfileName: pkg.routerProfileName,
+              timeLimit: pkg.timeLimit,
+              dataLimit: pkg.dataLimit,
+              userId: ctx.user.id,
+            });
+          } catch (err: any) {
+            const detail =
+              err instanceof RouterUnavailableError
+                ? err.technicalDetail || err.message
+                : err?.message || "الراوتر غير متصل";
+
+            // Alert admin immediately so they know a customer tried buying while router/profiles were unreachable
+            try {
+              await createNotification({
+                type: "system",
+                title: "⚠️ محاولة شراء والراوتر/البروفايل غير متصل",
+                content: `حاول العميل (${ctx.user.name || "عميل"}) شراء باقة (${pkg.name}) ولكن لم يتم توليد الكرت بسبب: ${detail}`,
+                data: JSON.stringify({
+                  userId: ctx.user.id,
+                  userName: ctx.user.name,
+                  packageId: pkg.id,
+                  packageName: pkg.name,
+                  reason: err instanceof RouterUnavailableError ? err.reason : "router_offline",
+                  detail,
+                }),
+              });
+
+              const { notifyAdminsPush } = await import("./pushService");
+              notifyAdminsPush({
+                title: "⚠️ تنبيه: الراوتر أو البروفايلات غير متصلة!",
+                body: `حاول العميل (${ctx.user.name || "عميل"}) شراء باقة (${pkg.name}) وتم إظهار رسالة اعتذار له دون خصم الرصيد.`,
+                url: "/admin",
+                tag: `router-down-${ctx.user.id}`,
+              }).catch(() => {});
+            } catch (notifErr) {
+              console.warn("Could not alert admin about router offline purchase attempt:", notifErr);
+            }
+
+            throw new TRPCError({
+              code: "SERVICE_UNAVAILABLE",
+              message: CUSTOMER_ROUTER_APOLOGY_MESSAGE,
+            });
+          }
 
           if (!cardResult || !cardResult.syncedToRouter) {
-            throw new Error(
-              "تعذر تأكيد تفعيل الكرت في راوتر الميكروتك. لم يتم خصم أي رصيد من محفظتك."
-            );
+            throw new TRPCError({
+              code: "SERVICE_UNAVAILABLE",
+              message: CUSTOMER_ROUTER_APOLOGY_MESSAGE,
+            });
           }
 
           const newBalance = (currentBalance - packagePrice).toFixed(2);
@@ -669,13 +712,20 @@ export const appRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const result = await createCardDirectlyInUserManager({
-          packageId: 0,
-          packageName: "كرت فحص تجريبي من لوحة المدير",
-          routerProfileName: input.profileName,
-          userId: ctx.user.id,
-        });
-        return result;
+        try {
+          const result = await createCardDirectlyInUserManager({
+            packageId: 0,
+            packageName: "كرت فحص تجريبي من لوحة المدير",
+            routerProfileName: input.profileName,
+            userId: ctx.user.id,
+          });
+          return result;
+        } catch (err: any) {
+          if (err instanceof RouterUnavailableError) {
+            throw new Error(err.technicalDetail || err.message);
+          }
+          throw err;
+        }
       }),
   }),
 

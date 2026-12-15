@@ -8,6 +8,7 @@ import { Crown, Gem, Loader2, Wifi, Zap, ShieldCheck, UserCheck, BarChart3, LogO
 import { toast } from "sonner";
 import TopUpModal from "@/components/TopUpModal";
 import PurchaseSuccessModal from "@/components/PurchaseSuccessModal";
+import RouterApologyModal from "@/components/RouterApologyModal";
 import LoginCard from "@/components/LoginCard";
 import AnnouncementHero from "@/components/AnnouncementHero";
 import UserManagerSettings from "@/components/UserManagerSettings";
@@ -83,6 +84,12 @@ export default function Store() {
   const [topUpOpen, setTopUpOpen] = React.useState(false);
   const [pushPromptOpen, setPushPromptOpen] = React.useState(false);
   const [successOpen, setSuccessOpen] = React.useState(false);
+  const [apologyModal, setApologyModal] = React.useState<{
+    open: boolean;
+    packageName?: string;
+    message?: string;
+  }>({ open: false });
+  const [lastAttemptedPackageName, setLastAttemptedPackageName] = React.useState<string | undefined>(undefined);
   const [successData, setSuccessData] = React.useState<{
     pinCode: string;
     packageName: string;
@@ -112,7 +119,24 @@ export default function Store() {
     },
     onError: error => {
       setSelectedPackage(null);
-      toast.error(error.message || "تعذر إتمام عملية الشراء. حاول مرة أخرى.");
+      const errCode = (error as any)?.data?.code;
+      const errMsg = error.message || "";
+      const isRouterUnavailable =
+        errCode === "SERVICE_UNAVAILABLE" ||
+        errMsg.includes("نعتذر منك") ||
+        errMsg.includes("متوقفة مؤقتاً") ||
+        errMsg.includes("تعذر الاتصال براوتر");
+
+      if (isRouterUnavailable) {
+        setApologyModal({
+          open: true,
+          packageName: lastAttemptedPackageName,
+          message: errMsg || undefined,
+        });
+        return;
+      }
+
+      toast.error(errMsg || "تعذر إتمام عملية الشراء. حاول مرة أخرى.");
     },
   });
 
@@ -151,6 +175,7 @@ export default function Store() {
       return;
     }
 
+    setLastAttemptedPackageName(pkg?.name);
     setSelectedPackage(packageId);
     buyMutation.mutate({ packageId });
   };
@@ -431,6 +456,15 @@ export default function Store() {
             routerMessage={successData.routerMessage}
           />
         )}
+
+        <RouterApologyModal
+          open={apologyModal.open}
+          onOpenChange={(open) => setApologyModal((prev) => ({ ...prev, open }))}
+          packageName={apologyModal.packageName}
+          customerName={user?.name}
+          customerPhone={user?.email}
+          message={apologyModal.message}
+        />
       </div>
     </div>
   );
