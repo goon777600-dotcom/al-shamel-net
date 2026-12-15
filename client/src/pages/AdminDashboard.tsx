@@ -1197,7 +1197,10 @@ function PackageManager() {
                 if (count > 0) {
                   toast.success(`تم سحب ${count} بروفايل بنجاح من اليوزرمانجر!`);
                 } else {
-                  toast.error("تعذر سحب البروفايلات حالياً، تأكد من اتصال الراوتر.");
+                  toast.error(
+                    (res.data as any)?.error ||
+                      "تعذر سحب البروفايلات حالياً، تأكد من تفعيل خدمة API ومنفذ النفق (12862)."
+                  );
                 }
               }}
               className="border-emerald-300 bg-emerald-50 text-emerald-900 font-black hover:bg-emerald-100 cursor-pointer"

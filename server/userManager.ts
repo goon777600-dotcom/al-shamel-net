@@ -356,21 +356,27 @@ export async function getSharedRouterosClient(forceNew = false): Promise<Routero
 export async function fetchAvailableProfiles(): Promise<{
   mode: string;
   profiles: Array<{ name: string; validity?: string; price?: string }>;
+  apiReady?: boolean;
+  error?: string;
 }> {
   const router = await getActiveRouterConfig();
 
   try {
     const client = await getSharedRouterosClient();
-    return await client.getAllAvailableProfiles();
+    const res = await client.getAllAvailableProfiles();
+    return { ...res, apiReady: true };
   } catch {
     try {
       resetSharedRouterosClient();
       const fresh = await getSharedRouterosClient(true);
-      return await fresh.getAllAvailableProfiles();
-    } catch {
+      const res = await fresh.getAllAvailableProfiles();
+      return { ...res, apiReady: true };
+    } catch (err: any) {
       return {
         mode: router.mode,
         profiles: [],
+        apiReady: false,
+        error: err?.message || `تعذر الاتصال بمنفذ الـ API (${router.apiPort || 12862})`,
       };
     }
   }

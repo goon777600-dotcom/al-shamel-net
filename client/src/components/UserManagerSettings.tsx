@@ -206,9 +206,15 @@ export default function UserManagerSettings() {
                   <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-black text-emerald-800">
                     🌐 صفحة اليوزرمانجر بالمتصفح: متصلة بنجاح
                   </span>
-                  <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-black text-blue-800">
-                    ⚡ توليد الكروت الفردية الآلي (API): متصل وجاهز دائماً 🟢
-                  </span>
+                  {(testResult ? testResult.apiReady : (profilesData?.profiles?.length || 0) > 0) ? (
+                    <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-black text-blue-800">
+                      ⚡ توليد الكروت الفردية الآلي (API): متصل وجاهز دائماً 🟢
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-amber-100 border border-amber-300 px-3 py-1 text-xs font-black text-amber-950">
+                      ⚠️ منفذ الـ API ({apiPort}) لا يستجيب حالياً — راجع تفعيل خدمة api في الميكروتك أو النفق
+                    </span>
+                  )}
                 </div>
 
                 {testResult?.diagnosticHint && (
