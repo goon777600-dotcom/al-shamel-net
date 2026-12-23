@@ -2,8 +2,9 @@ services:
   - type: web
     name: al-shamel-net
     env: node
-    plan: free
+    plan: starter
     region: frankfurt
+    healthCheckPath: /api/health
     buildCommand: npm install --legacy-peer-deps --include=dev && npm run build
     startCommand: node dist/index.js
     envVars:
