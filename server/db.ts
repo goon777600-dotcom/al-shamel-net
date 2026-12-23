@@ -610,6 +610,40 @@ export function isDeferredCreditMethod(method?: string | null): boolean {
   );
 }
 
+export function isPreviousDebtVoucher(voucher: {
+  voucherNumber?: string | null;
+  paymentMethod?: string | null;
+}): boolean {
+  if (voucher.voucherNumber?.startsWith("PREV-")) return true;
+  const m = (voucher.paymentMethod || "").trim().toLowerCase();
+  return m.includes("آجل سابق") || m.includes("اجل سابق") || m.includes("بدون محفظة");
+}
+
+const DEFERRED_VOUCHER_SUM_SQL = sum(
+  sql`CASE WHEN ${customerVouchers.type} = 'deposit' AND (${customerVouchers.paymentMethod} LIKE '%آجل%' OR ${customerVouchers.paymentMethod} LIKE '%اجل%' OR ${customerVouchers.paymentMethod} LIKE '%بانتظار السداد%') THEN ${customerVouchers.amount} ELSE 0 END`
+);
+
+const RECEIPT_VOUCHER_SUM_SQL = sum(
+  sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`
+);
+
+export async function getCustomerBalanceOwed(userId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+
+  const [summary] = await db
+    .select({
+      deferredDeposits: DEFERRED_VOUCHER_SUM_SQL,
+      totalReceipts: RECEIPT_VOUCHER_SUM_SQL,
+    })
+    .from(customerVouchers)
+    .where(eq(customerVouchers.userId, userId));
+
+  const totalDefDep = parseFloat(summary?.deferredDeposits?.toString() || "0");
+  const totalRec = parseFloat(summary?.totalReceipts?.toString() || "0");
+  return Math.max(0, totalDefDep - totalRec);
+}
+
 // Administrative overview from real application data; access is enforced in the router.
 export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
   const db = await getDb();
@@ -709,12 +743,8 @@ export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
     db
       .select({
         userId: customerVouchers.userId,
-        deferredDeposits: sum(
-          sql`CASE WHEN ${customerVouchers.type} = 'deposit' AND (${customerVouchers.paymentMethod} LIKE '%آجل%' OR ${customerVouchers.paymentMethod} LIKE '%اجل%' OR ${customerVouchers.paymentMethod} LIKE '%بانتظار السداد%') THEN ${customerVouchers.amount} ELSE 0 END`
-        ),
-        totalReceipts: sum(
-          sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`
-        ),
+        deferredDeposits: DEFERRED_VOUCHER_SUM_SQL,
+        totalReceipts: RECEIPT_VOUCHER_SUM_SQL,
       })
       .from(customerVouchers)
       .groupBy(customerVouchers.userId),
@@ -1160,10 +1190,8 @@ export async function getAllUsersForAdmin() {
       .select({
         userId: customerVouchers.userId,
         totalDeposits: sum(sql`CASE WHEN ${customerVouchers.type} = 'deposit' THEN ${customerVouchers.amount} ELSE 0 END`),
-        deferredDeposits: sum(
-          sql`CASE WHEN ${customerVouchers.type} = 'deposit' AND (${customerVouchers.paymentMethod} LIKE '%آجل%' OR ${customerVouchers.paymentMethod} LIKE '%اجل%' OR ${customerVouchers.paymentMethod} LIKE '%بانتظار السداد%') THEN ${customerVouchers.amount} ELSE 0 END`
-        ),
-        totalReceipts: sum(sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`),
+        deferredDeposits: DEFERRED_VOUCHER_SUM_SQL,
+        totalReceipts: RECEIPT_VOUCHER_SUM_SQL,
         vouchersCount: count(),
       })
       .from(customerVouchers)
@@ -1653,19 +1681,7 @@ export async function createCustomerReceiptVoucher(input: {
   }
 
   // Calculate new balance owed after this receipt (deferred deposits minus receipts)
-  const [summary] = await db
-    .select({
-      deferredDeposits: sum(
-        sql`CASE WHEN ${customerVouchers.type} = 'deposit' AND (${customerVouchers.paymentMethod} LIKE '%آجل%' OR ${customerVouchers.paymentMethod} LIKE '%اجل%' OR ${customerVouchers.paymentMethod} LIKE '%بانتظار السداد%') THEN ${customerVouchers.amount} ELSE 0 END`
-      ),
-      totalReceipts: sum(sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`),
-    })
-    .from(customerVouchers)
-    .where(eq(customerVouchers.userId, input.userId));
-
-  const totalDefDep = parseFloat(summary?.deferredDeposits?.toString() || "0");
-  const totalRec = parseFloat(summary?.totalReceipts?.toString() || "0");
-  const remainingOwed = Math.max(0, totalDefDep - totalRec);
+  const remainingOwed = await getCustomerBalanceOwed(input.userId);
 
   return {
     success: true,
@@ -1675,6 +1691,214 @@ export async function createCustomerReceiptVoucher(input: {
     isFullyPaid: remainingOwed === 0,
     userName: user.name,
     userPhone: user.email,
+  };
+}
+
+/**
+ * Record a previous/opening deferred debt onto the customer's account ONLY:
+ * - Does NOT add to wallet.balance (customer cannot buy cards with old debt)
+ * - Does NOT insert into top_up_requests (Cash Treasury stays untouched until receipt settlement)
+ * - Sums directly into balanceOwed alongside any in-app deferred credit
+ */
+export async function createCustomerPreviousDebt(input: {
+  userId: number;
+  amount: number;
+  notes?: string;
+  notifyCustomer?: boolean;
+  adminId: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("قاعدة البيانات غير متاحة");
+
+  const [user] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
+  if (!user) throw new Error("العميل غير موجود");
+
+  const amountNum = input.amount;
+  if (isNaN(amountNum) || amountNum <= 0) {
+    throw new Error("يرجى إدخال مبلغ حساب آجل صحيح أكبر من صفر");
+  }
+
+  const voucherNumber = `PREV-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`;
+  const method = "حساب آجل سابق (بدون محفظة)";
+  const noteText = input.notes?.trim() || "رصيد آجل سابق (قبل التطبيق)";
+
+  await db.insert(customerVouchers).values({
+    voucherNumber,
+    userId: input.userId,
+    type: "deposit",
+    amount: amountNum.toFixed(2),
+    paymentMethod: method,
+    notes: noteText,
+    createdByAdminId: input.adminId,
+  });
+
+  const newBalanceOwed = await getCustomerBalanceOwed(input.userId);
+
+  try {
+    await db.insert(adminAuditLogs).values({
+      adminUserId: input.adminId,
+      action: "add_previous_debt",
+      targetType: "customer_debt",
+      targetId: input.userId,
+      details: JSON.stringify({
+        voucherNumber,
+        userId: input.userId,
+        userName: user.name,
+        amount: amountNum,
+        newBalanceOwed,
+        notes: noteText,
+      }),
+    });
+  } catch (e) {
+    console.warn("[PreviousDebt] Could not write audit log:", e);
+  }
+
+  let deliveredPush = 0;
+  if (input.notifyCustomer !== false) {
+    const title = "📋 تقييد حساب آجل سابق على حسابك";
+    const body = `تمت إضافة رصيد آجل سابق بمبلغ ${amountNum.toLocaleString("ar-YE")} ر.ي. إجمالي المبلغ المستحق للسداد الآن: ${newBalanceOwed.toLocaleString("ar-YE")} ر.ي.`;
+
+    await createNotification({
+      userId: input.userId,
+      type: "system",
+      title,
+      content: `${body}${input.notes ? ` (${input.notes})` : ""}`,
+      data: JSON.stringify({ voucherNumber, amount: amountNum, newBalanceOwed, type: "previous_debt" }),
+    });
+
+    try {
+      const { notifyUserPush } = await import("./pushService");
+      deliveredPush = await notifyUserPush(input.userId, {
+        title,
+        body,
+        url: "/",
+        tag: `prev-debt-${voucherNumber}`,
+        data: { voucherNumber, amount: amountNum, newBalanceOwed, type: "previous_debt" },
+      });
+    } catch (e) {
+      console.warn("[Push] Could not notify user on previous debt:", e);
+    }
+  }
+
+  return {
+    success: true,
+    voucherNumber,
+    amount: amountNum,
+    newBalanceOwed,
+    deliveredPush,
+    userName: user.name,
+    userPhone: user.email,
+  };
+}
+
+/**
+ * Send an individualized payment reminder notification (in-app + Web Push)
+ * to a customer who has an unpaid deferred balance.
+ */
+export async function sendDebtReminderToCustomer(input: {
+  userId: number;
+  adminId: number;
+  isAutomatic?: boolean;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("قاعدة البيانات غير متاحة");
+
+  const [user] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
+  if (!user) throw new Error("العميل غير موجود");
+
+  const amountOwed = await getCustomerBalanceOwed(input.userId);
+  if (amountOwed <= 0) {
+    if (input.isAutomatic) {
+      return { success: false, skipped: true, amountOwed: 0, deliveredPush: 0, userName: user.name, userPhone: user.email };
+    }
+    throw new Error("حساب العميل خالص حالياً (0 ر.ي) ولا يوجد عليه أي مبلغ مستحق للسداد.");
+  }
+
+  const firstName = (user.name || "عميلنا العزيز").trim();
+  const formattedOwed = amountOwed.toLocaleString("ar-YE");
+  const title = "⏳ تذكير لطيف بالسداد - شبكة الشامل نت";
+  const body = `عزيزي ${firstName}، نذكّرك بأن إجمالي المبلغ المستحق للسداد (الآجل) على حسابك هو ${formattedOwed} ر.ي. يرجى السداد عند التيسير، وشكراً لتعاملك معنا 🌹`;
+
+  await createNotification({
+    userId: input.userId,
+    type: "system",
+    title,
+    content: body,
+    data: JSON.stringify({ amountOwed, type: "debt_reminder", isAutomatic: Boolean(input.isAutomatic) }),
+  });
+
+  let deliveredPush = 0;
+  try {
+    const { notifyUserPush } = await import("./pushService");
+    deliveredPush = await notifyUserPush(input.userId, {
+      title,
+      body,
+      url: "/",
+      tag: `debt-reminder-${input.userId}-${new Date().toISOString().slice(0, 10)}`,
+      data: { amountOwed, type: "debt_reminder" },
+    });
+  } catch (e) {
+    console.warn("[Push] Could not send debt reminder push:", e);
+  }
+
+  if (!input.isAutomatic) {
+    try {
+      await db.insert(adminAuditLogs).values({
+        adminUserId: input.adminId,
+        action: "send_debt_reminder",
+        targetType: "customer_debt",
+        targetId: input.userId,
+        details: JSON.stringify({ userId: input.userId, userName: user.name, amountOwed, deliveredPush }),
+      });
+    } catch (e) {
+      console.warn("[DebtReminder] Audit log warning:", e);
+    }
+  }
+
+  return {
+    success: true,
+    skipped: false,
+    amountOwed,
+    deliveredPush,
+    userName: user.name,
+    userPhone: user.email,
+  };
+}
+
+/**
+ * Send individualized payment reminders to ALL active customers who owe money (> 0).
+ */
+export async function sendBulkDebtReminders(input: {
+  adminId: number;
+  isAutomatic?: boolean;
+}) {
+  const allUsers = await getAllUsersForAdmin();
+  const debtors = allUsers.filter(
+    (u) => u.role !== "admin" && u.status !== "blocked" && Number(u.balanceOwed || 0) > 0
+  );
+
+  let notifiedCount = 0;
+  let deliveredPushCount = 0;
+  let totalOwedAmount = 0;
+
+  for (const debtor of debtors) {
+    const res = await sendDebtReminderToCustomer({
+      userId: debtor.id,
+      adminId: input.adminId,
+      isAutomatic: input.isAutomatic,
+    });
+    if (res.success && !res.skipped) {
+      notifiedCount += 1;
+      deliveredPushCount += res.deliveredPush;
+      totalOwedAmount += res.amountOwed;
+    }
+  }
+
+  return {
+    totalDebtors: debtors.length,
+    notifiedCount,
+    deliveredPushCount,
+    totalOwedAmount,
   };
 }
 
@@ -1694,6 +1918,8 @@ export async function getCustomerFinancialStatement(userId: number) {
     .orderBy(desc(customerVouchers.createdAt));
 
   let totalDeposits = 0;
+  let totalPreviousDebt = 0;
+  let totalAppDeferred = 0;
   let totalDeferredDeposits = 0;
   let totalImmediatePaid = 0;
   let totalReceiptVouchers = 0;
@@ -1702,7 +1928,11 @@ export async function getCustomerFinancialStatement(userId: number) {
     const val = parseFloat(v.amount);
     if (v.type === "deposit") {
       totalDeposits += val;
-      if (isDeferredCreditMethod(v.paymentMethod)) {
+      if (isPreviousDebtVoucher(v)) {
+        totalPreviousDebt += val;
+        totalDeferredDeposits += val;
+      } else if (isDeferredCreditMethod(v.paymentMethod)) {
+        totalAppDeferred += val;
         totalDeferredDeposits += val;
       } else {
         totalImmediatePaid += val;
@@ -1724,11 +1954,14 @@ export async function getCustomerFinancialStatement(userId: number) {
     },
     walletBalance: wallet?.balance || "0.00",
     totalDeposits: totalDeposits.toFixed(2),
+    totalPreviousDebt: totalPreviousDebt.toFixed(2),
+    totalAppDeferred: totalAppDeferred.toFixed(2),
     totalReceipts: totalPaid.toFixed(2),
     balanceOwed: balanceOwed.toFixed(2),
     isFullySettled: balanceOwed === 0,
     vouchers: vouchers.map((v) => ({
       ...v,
+      isPreviousDebt: isPreviousDebtVoucher(v),
       amountFormatted: parseFloat(v.amount).toLocaleString("ar-YE"),
     })),
   };

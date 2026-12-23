@@ -35,6 +35,7 @@ import {
   X,
   Sparkles,
   Gift,
+  BellRing,
 } from "lucide-react";
 import { useState, useMemo } from "react";
 import { toast } from "sonner";
@@ -47,13 +48,20 @@ export default function AdminCustomersManager() {
   // Selected customer for the full profile modal
   const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
 
-  // Active sub-tab inside Customer Profile: "overview" | "deposit" | "gift" | "receipt" | "statement"
-  const [activeCustomerTab, setActiveCustomerTab] = useState<"overview" | "deposit" | "gift" | "receipt" | "statement">("overview");
+  // Active sub-tab inside Customer Profile: "overview" | "deposit" | "previousDebt" | "gift" | "receipt" | "statement"
+  const [activeCustomerTab, setActiveCustomerTab] = useState<
+    "overview" | "deposit" | "previousDebt" | "gift" | "receipt" | "statement"
+  >("overview");
 
   // Deposit Form State
   const [depositAmount, setDepositAmount] = useState("");
   const [depositMethod, setDepositMethod] = useState("تسليم نقداً / كاش مباشر");
   const [depositNotes, setDepositNotes] = useState("");
+
+  // Previous Debt Form State (Deferred debt only - zero wallet spendable balance / zero treasury)
+  const [prevDebtAmount, setPrevDebtAmount] = useState("");
+  const [prevDebtNotes, setPrevDebtNotes] = useState("");
+  const [prevDebtNotify, setPrevDebtNotify] = useState(true);
 
   // Free Gift Deposit Form State (Manual gift - zero impact on treasury or customer debt)
   const [giftAmount, setGiftAmount] = useState("");
@@ -77,6 +85,7 @@ export default function AdminCustomersManager() {
 
   const { data: users = [], isLoading, refetch, isFetching } = trpc.usersAdmin.list.useQuery();
   const { data: activePaymentMethods = [] } = trpc.paymentMethods.getAllActive.useQuery();
+  const { data: debtSchedule, refetch: refetchDebtSchedule } = trpc.usersAdmin.getDebtReminderSchedule.useQuery();
 
   // Fetch statement data when a customer is selected
   const {
@@ -151,6 +160,59 @@ export default function AdminCustomersManager() {
     },
     onError: (err) => {
       toast.error(err.message || "تعذر إيداع الهدية المجانية");
+    },
+  });
+
+  const addPreviousDebtMutation = trpc.usersAdmin.addPreviousDebt.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        `📋 تم تقييد حساب آجل سابق بمبلغ ${res.amount.toLocaleString("ar-YE")} ر.ي على (${res.userName || "العميل"})! إجمالي المطلوب سداده الآن: ${res.newBalanceOwed.toLocaleString("ar-YE")} ر.ي (بدون إضافة لمحفظة الشراء).`
+      );
+      void utils.usersAdmin.list.invalidate();
+      void utils.admin.overview.invalidate();
+      void refetchStatement();
+      setPrevDebtAmount("");
+      setPrevDebtNotes("");
+      setActiveCustomerTab("overview");
+    },
+    onError: (err) => {
+      toast.error(err.message || "تعذر تسجيل الحساب الآجل السابق");
+    },
+  });
+
+  const sendDebtReminderMutation = trpc.usersAdmin.sendDebtReminder.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        `🔔 تم إرسال تذكير بالسداد للعميل (${res.userName || "العميل"}) بمبلغ ${res.amountOwed.toLocaleString("ar-YE")} ر.ي${res.deliveredPush > 0 ? " (وصل إشعار للجوال فوراً)" : " (حُفظ في إشعارات التطبيق)"}.`
+      );
+    },
+    onError: (err) => {
+      toast.error(err.message || "تعذر إرسال التذكير");
+    },
+  });
+
+  const sendBulkDebtRemindersMutation = trpc.usersAdmin.sendBulkDebtReminders.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        `📢 تم إرسال تذكير السداد لـ ${res.notifiedCount} عميلاً بإجمالي ${res.totalOwedAmount.toLocaleString("ar-YE")} ر.ي (${res.deliveredPushCount} إشعار شاشة جوال).`
+      );
+    },
+    onError: (err) => {
+      toast.error(err.message || "تعذر إرسال التذكير الجماعي");
+    },
+  });
+
+  const updateDebtScheduleMutation = trpc.usersAdmin.updateDebtReminderSchedule.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        res.isEnabled
+          ? "⏰ تم تفعيل التذكير التلقائي لأصحاب الآجل (يوم 1 و 15 من كل شهر الساعة 10 صباحاً)."
+          : "⏸️ تم إيقاف التذكير التلقائي لأصحاب الآجل."
+      );
+      void refetchDebtSchedule();
+    },
+    onError: (err) => {
+      toast.error(err.message || "تعذر تحديث جدول التذكير");
     },
   });
 
@@ -242,6 +304,44 @@ export default function AdminCustomersManager() {
     });
   };
 
+  const handleConfirmPreviousDebt = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentSelected) return;
+    const num = parseFloat(prevDebtAmount);
+    if (isNaN(num) || num <= 0) {
+      toast.error("يرجى إدخال مبلغ حساب آجل صحيح أكبر من صفر");
+      return;
+    }
+    addPreviousDebtMutation.mutate({
+      userId: currentSelected.id,
+      amount: num,
+      notes: prevDebtNotes.trim() || undefined,
+      notifyCustomer: prevDebtNotify,
+    });
+  };
+
+  const handleWhatsAppDebtReminder = (cust: any) => {
+    const owed = Number(cust?.balanceOwed || 0);
+    if (!cust || owed <= 0) {
+      toast.info("لا يوجد مبلغ مستحق على هذا العميل حالياً");
+      return;
+    }
+    const phone = cust.email || "";
+    let cleanTarget = phone.replace(/[^0-9]/g, "");
+    if (cleanTarget.startsWith("0")) cleanTarget = cleanTarget.replace(/^0+/, "");
+    if (cleanTarget.length === 9) cleanTarget = `967${cleanTarget}`;
+    const msg =
+      `السلام عليكم أخي *${cust.name || "الكريم"}* 🌹\n` +
+      `نذكّرك بلطف من *شبكة الشامل لخدمات الإنترنت* بأن إجمالي المبلغ المستحق للسداد (الآجل) على حسابك حتى اليوم هو:\n` +
+      `💰 *${owed.toLocaleString("ar-YE")} ر.ي*\n` +
+      `يرجى السداد عند التيسير أو مراسلتنا لتصفية الحساب.\n` +
+      `شكراً لتعاملكم الدائم معنا.`;
+    const url = cleanTarget
+      ? `https://wa.me/${cleanTarget}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(url, "_blank");
+  };
+
   const handleConfirmReceipt = (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentSelected) return;
@@ -311,7 +411,11 @@ export default function AdminCustomersManager() {
     text += `══════════════════════\n`;
     text += `*تفاصيل العمليات والسندات:*\n`;
     customerStatement.vouchers.slice(0, 10).forEach((v: any, idx: number) => {
-      const typeLabel = v.type === "deposit" ? "➕ إيداع رصيد" : "🧾 سند قبض (سداد)";
+      const typeLabel = v.isPreviousDebt
+        ? "📋 حساب آجل سابق"
+        : v.type === "deposit"
+        ? "➕ إيداع رصيد"
+        : "🧾 سند قبض (سداد)";
       text += `${idx + 1}. [${new Date(v.createdAt).toLocaleDateString("ar-YE")}] ${typeLabel}: ${parseFloat(v.amount).toLocaleString("ar-YE")} ر.ي (${v.paymentMethod || "نقداً"})\n`;
     });
     text += `══════════════════════\n`;
@@ -339,8 +443,8 @@ export default function AdminCustomersManager() {
         <tr style="border-bottom: 1px solid #e2e8f0; font-size: 12px;">
           <td style="padding: 8px; text-align: center;">${idx + 1}</td>
           <td style="padding: 8px;">${new Date(v.createdAt).toLocaleString("ar-YE")}</td>
-          <td style="padding: 8px; font-weight: bold; color: ${v.type === "deposit" ? "#1e40af" : "#15803d"};">
-            ${v.type === "deposit" ? "➕ إيداع رصيد (صرف)" : "🧾 سند قبض (سداد)"}
+          <td style="padding: 8px; font-weight: bold; color: ${v.isPreviousDebt ? "#b45309" : v.type === "deposit" ? "#1e40af" : "#15803d"};">
+            ${v.isPreviousDebt ? "📋 حساب آجل سابق" : v.type === "deposit" ? "➕ إيداع رصيد (صرف)" : "🧾 سند قبض (سداد)"}
           </td>
           <td style="padding: 8px; font-family: monospace;">${v.voucherNumber}</td>
           <td style="padding: 8px;">${v.paymentMethod || "نقداً"}</td>
@@ -474,7 +578,9 @@ export default function AdminCustomersManager() {
 
   const activeCount = users.filter((u: any) => u.status === "active").length;
   const blockedCount = users.filter((u: any) => u.status === "blocked").length;
-  const owedCount = users.filter((u: any) => Number(u.balanceOwed || 0) > 0).length;
+  const owedUsers = users.filter((u: any) => u.role !== "admin" && Number(u.balanceOwed || 0) > 0);
+  const owedCount = owedUsers.length;
+  const totalOwedAll = owedUsers.reduce((acc: number, u: any) => acc + Number(u.balanceOwed || 0), 0);
 
   const quickAmounts = ["500", "1000", "2000", "5000", "10000", "20000"];
 
@@ -566,6 +672,64 @@ export default function AdminCustomersManager() {
           >
             المحظورين ({blockedCount})
           </button>
+        </div>
+      </div>
+
+      {/* Deferred Debt Bulk Reminders & Auto-Scheduler Bar */}
+      <div className="mb-4 flex flex-col gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/70 p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-2 text-xs">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-slate-950 shadow-xs">
+            <BellRing className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="font-black text-amber-950">
+              تذكير أصحاب الحسابات الآجلة ({owedCount} {owedCount === 1 ? "عميل" : "عملاء"} — إجمالي{" "}
+              <span className="font-mono text-rose-700">{totalOwedAll.toLocaleString("ar-YE")} ر.ي</span>)
+            </p>
+            <p className="text-[11px] text-amber-800">
+              تذكير تلقائي كل يوم 1 و 15 بالشهر الساعة 10 صباحاً، أو أرسل التذكير يدوياً للجميع الآن.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={updateDebtScheduleMutation.isPending}
+            onClick={() =>
+              updateDebtScheduleMutation.mutate({
+                isEnabled: !(debtSchedule?.isEnabled ?? true),
+              })
+            }
+            className={`h-8 text-xs font-black cursor-pointer ${
+              debtSchedule?.isEnabled ?? true
+                ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            {debtSchedule?.isEnabled ?? true ? "✅ التذكير التلقائي مفعّل" : "⏸️ التذكير التلقائي متوقف"}
+          </Button>
+
+          <Button
+            type="button"
+            size="sm"
+            disabled={owedCount === 0 || sendBulkDebtRemindersMutation.isPending}
+            onClick={() => {
+              if (
+                confirm(
+                  `هل تريد إرسال إشعار تذكير بالسداد الآن إلى (${owedCount}) عميل من أصحاب الآجل؟\nسيصل كل عميل المبلغ المستحق عليه هو بالضبط.`
+                )
+              ) {
+                sendBulkDebtRemindersMutation.mutate();
+              }
+            }}
+            className="h-8 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shadow-xs cursor-pointer"
+          >
+            <BellRing className="ml-1.5 h-3.5 w-3.5" />
+            {sendBulkDebtRemindersMutation.isPending ? "جارٍ الإرسال…" : "تذكير كل أصحاب الآجل الآن"}
+          </Button>
         </div>
       </div>
 
@@ -770,11 +934,32 @@ export default function AdminCustomersManager() {
                   >
                     {Number(currentSelected.balanceOwed || 0) > 0 ? "⚠️ عليه متبقي سداد" : "✅ خالص ومسدد بالكامل"}
                   </span>
+
+                  {Number(currentSelected.balanceOwed || 0) > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={sendDebtReminderMutation.isPending}
+                        onClick={() => sendDebtReminderMutation.mutate({ userId: currentSelected.id })}
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-600 hover:bg-amber-700 px-2 py-1 text-[10px] font-black text-white shadow-xs cursor-pointer transition active:scale-95"
+                      >
+                        <BellRing className="h-3 w-3" />
+                        {sendDebtReminderMutation.isPending ? "جارٍ..." : "تذكير بالإشعار"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleWhatsAppDebtReminder(currentSelected)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2 py-1 text-[10px] font-black text-white shadow-xs cursor-pointer transition active:scale-95"
+                      >
+                        <MessageCircle className="h-3 w-3" /> تذكير واتساب
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* Sub-Tabs: Fast Actions */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-black">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-black">
                 <button
                   type="button"
                   onClick={() => setActiveCustomerTab("overview")}
@@ -796,6 +981,17 @@ export default function AdminCustomersManager() {
                   }`}
                 >
                   💰 إيداع رصيد
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveCustomerTab("previousDebt")}
+                  className={`rounded-lg py-2 px-1 transition cursor-pointer text-center ${
+                    activeCustomerTab === "previousDebt"
+                      ? "bg-amber-600 text-white shadow-sm font-black"
+                      : "text-amber-800 hover:bg-amber-50"
+                  }`}
+                >
+                  ⏳ آجل سابق
                 </button>
                 <button
                   type="button"
@@ -825,6 +1021,98 @@ export default function AdminCustomersManager() {
                   🧾 سند قبض
                 </button>
               </div>
+
+              {/* 1a. View: Previous Deferred Debt Form (Zero wallet spendable balance / Zero treasury) */}
+              {activeCustomerTab === "previousDebt" && (
+                <form
+                  onSubmit={handleConfirmPreviousDebt}
+                  className="rounded-2xl border border-amber-300 bg-amber-50/50 p-4 space-y-3 animate-in fade-in"
+                >
+                  <div className="flex items-center justify-between border-b border-amber-200/80 pb-2">
+                    <span className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                      <Clock className="h-4 w-4 text-amber-600" /> تسجيل حساب آجل سابق (بدون إضافة لمحفظة الشراء)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveCustomerTab("overview")}
+                      className="text-[11px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+
+                  <div className="rounded-xl border border-amber-200 bg-white/90 p-2.5 text-[11px] font-bold text-amber-950 leading-relaxed">
+                    🛡️ <span className="font-black">تأكيد الدقة المحاسبية:</span> هذا المبلغ يُضاف على{" "}
+                    <span className="underline">المبلغ المستحق للسداد (عليه)</span> فقط لجمع الحساب السابق مع حساب التطبيق —{" "}
+                    <span className="text-rose-700">لا يزيد رصيد الشراء بالمحفظة</span> حتى لا يشتري به العميل كروتاً جديدة، ولا يدخل الصندوق إلا عند السداد بسند قبض.
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-black text-slate-800 mb-1">
+                      مبلغ الحساب الآجل السابق (ريال يمني) <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Input
+                        type="number"
+                        min="1"
+                        step="any"
+                        required
+                        value={prevDebtAmount}
+                        onChange={(e) => setPrevDebtAmount(e.target.value)}
+                        placeholder="مثال: 10000"
+                        className="font-black text-slate-900 pr-9 text-base h-11 bg-white"
+                      />
+                      <Clock className="absolute right-2.5 top-3 h-4 w-4 text-amber-500" />
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {quickAmounts.map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => setPrevDebtAmount(q)}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-black transition cursor-pointer ${
+                            prevDebtAmount === q
+                              ? "border-amber-600 bg-amber-600 text-white shadow-xs"
+                              : "border-amber-200 bg-white text-amber-900 hover:bg-amber-50"
+                          }`}
+                        >
+                          {Number(q).toLocaleString("ar-YE")} ر.ي
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-black text-slate-800 mb-1">بيان / ملاحظة (اختياري)</label>
+                    <Input
+                      value={prevDebtNotes}
+                      onChange={(e) => setPrevDebtNotes(e.target.value)}
+                      placeholder="مثال: حساب آجل سابق من الدفتر قبل التطبيق"
+                      className="text-xs font-bold h-9 bg-white"
+                    />
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={prevDebtNotify}
+                      onChange={(e) => setPrevDebtNotify(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 accent-amber-600"
+                    />
+                    إرسال إشعار فوري للعميل بالمبلغ المستحق الإجمالي على جواله
+                  </label>
+
+                  <Button
+                    type="submit"
+                    disabled={addPreviousDebtMutation.isPending || !prevDebtAmount}
+                    className="w-full bg-amber-600 hover:bg-amber-700 text-white font-black text-xs h-10 shadow-sm cursor-pointer active:scale-95 transition"
+                  >
+                    <CheckCircle2 className="ml-1.5 h-4 w-4" />
+                    {addPreviousDebtMutation.isPending ? "جارٍ تسجيل الحساب الآجل…" : "تأكيد إضافة الحساب الآجل السابق"}
+                  </Button>
+                </form>
+              )}
 
               {/* 1b. View: Free Gift Deposit Form (Manual Gift - Zero Treasury / Zero Debt Impact) */}
               {activeCustomerTab === "gift" && (
@@ -1148,7 +1436,9 @@ export default function AdminCustomersManager() {
                           <div
                             key={v.id}
                             className={`rounded-xl border p-2.5 text-xs flex items-center justify-between transition ${
-                              v.type === "deposit"
+                              v.isPreviousDebt
+                                ? "border-amber-200 bg-amber-50/50"
+                                : v.type === "deposit"
                                 ? "border-blue-200 bg-blue-50/40"
                                 : "border-emerald-200 bg-emerald-50/40"
                             }`}
@@ -1156,7 +1446,11 @@ export default function AdminCustomersManager() {
                             <div className="flex items-center gap-2">
                               <span
                                 className={`rounded-lg p-1.5 ${
-                                  v.type === "deposit" ? "bg-blue-100 text-blue-700" : "bg-emerald-100 text-emerald-700"
+                                  v.isPreviousDebt
+                                    ? "bg-amber-100 text-amber-700"
+                                    : v.type === "deposit"
+                                    ? "bg-blue-100 text-blue-700"
+                                    : "bg-emerald-100 text-emerald-700"
                                 }`}
                               >
                                 {v.type === "deposit" ? (
@@ -1168,7 +1462,11 @@ export default function AdminCustomersManager() {
                               <div>
                                 <div className="flex items-center gap-2">
                                   <span className="font-black text-slate-900">
-                                    {v.type === "deposit" ? "إيداع رصيد (صرف)" : "سند قبض (سداد)"}
+                                    {v.isPreviousDebt
+                                      ? "حساب آجل سابق (بدون محفظة)"
+                                      : v.type === "deposit"
+                                      ? "إيداع رصيد (صرف)"
+                                      : "سند قبض (سداد)"}
                                   </span>
                                   <code className="text-[10px] bg-white border border-slate-200 px-1 py-0.2 rounded font-mono text-slate-600">
                                     {v.voucherNumber}
@@ -1182,7 +1480,15 @@ export default function AdminCustomersManager() {
                             </div>
 
                             <div className="text-left font-mono font-black text-sm">
-                              <span className={v.type === "deposit" ? "text-blue-800" : "text-emerald-700"}>
+                              <span
+                                className={
+                                  v.isPreviousDebt
+                                    ? "text-amber-800"
+                                    : v.type === "deposit"
+                                    ? "text-blue-800"
+                                    : "text-emerald-700"
+                                }
+                              >
                                 {v.type === "deposit" ? "+" : "-"}{parseFloat(v.amount).toLocaleString("ar-YE")} ر.ي
                               </span>
                             </div>

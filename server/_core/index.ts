@@ -10,6 +10,7 @@ import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { pingDatabase } from "../db";
 import { startFridayDuaScheduler } from "../fridayScheduler";
+import { startDebtReminderScheduler } from "../debtReminderScheduler";
 import path from "path";
 import fs from "fs";
 
@@ -90,6 +91,8 @@ async function startServer() {
 
     // Start weekly automatic Friday dua notification scheduler (Yemen time UTC+3)
     startFridayDuaScheduler();
+    // Start bi-monthly automatic deferred-debt payment reminder scheduler (1st & 15th Yemen time)
+    startDebtReminderScheduler();
 
     // Keep MySQL pool & TiDB Cloud Serverless warm 24/7 (every 4 minutes)
     const dbWarmTimer = setInterval(() => {

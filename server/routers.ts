@@ -51,8 +51,12 @@ import {
   toggleUserBlockStatus,
   createCustomerDirectDeposit,
   createCustomerFreeGiftDeposit,
+  createCustomerPreviousDebt,
   createCustomerReceiptVoucher,
+  getCustomerBalanceOwed,
   getCustomerFinancialStatement,
+  sendDebtReminderToCustomer,
+  sendBulkDebtReminders,
   createCustomerAccountFromAdmin,
   getAllActivePaymentMethods,
   getAllPaymentMethodsForAdmin,
@@ -424,8 +428,15 @@ export const appRouter = router({
 
   wallet: router({
     getBalance: protectedProcedure.query(async ({ ctx }) => {
-      const wallet = await getOrCreateWallet(ctx.user.id);
-      return wallet || { balance: "0", totalSpent: "0", totalTopUp: "0" };
+      const [wallet, balanceOwed] = await Promise.all([
+        getOrCreateWallet(ctx.user.id),
+        getCustomerBalanceOwed(ctx.user.id),
+      ]);
+      const base = wallet || { balance: "0", totalSpent: "0", totalTopUp: "0" };
+      return {
+        ...base,
+        balanceOwed: balanceOwed.toFixed(2),
+      };
     }),
     addBalance: adminProcedure
       .input(
@@ -916,6 +927,50 @@ export const appRouter = router({
           ...input,
           adminId: ctx.user.id,
         });
+      }),
+    addPreviousDebt: adminProcedure
+      .input(
+        z.object({
+          userId: z.number().int().positive(),
+          amount: z.number().positive("يرجى إدخال مبلغ حساب آجل صحيح أكبر من صفر"),
+          notes: z.string().optional(),
+          notifyCustomer: z.boolean().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        return await createCustomerPreviousDebt({
+          ...input,
+          adminId: ctx.user.id,
+        });
+      }),
+    sendDebtReminder: adminProcedure
+      .input(z.object({ userId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        return await sendDebtReminderToCustomer({
+          userId: input.userId,
+          adminId: ctx.user.id,
+        });
+      }),
+    sendBulkDebtReminders: adminProcedure.mutation(async ({ ctx }) => {
+      return await sendBulkDebtReminders({
+        adminId: ctx.user.id,
+      });
+    }),
+    getDebtReminderSchedule: adminProcedure.query(async () => {
+      const { getDebtReminderSchedule } = await import("./debtReminderScheduler");
+      return await getDebtReminderSchedule();
+    }),
+    updateDebtReminderSchedule: adminProcedure
+      .input(
+        z.object({
+          isEnabled: z.boolean(),
+          yemenHour: z.number().int().min(0).max(23).optional(),
+          yemenMinute: z.number().int().min(0).max(59).optional(),
+        })
+      )
+      .mutation(async ({ input }) => {
+        const { updateDebtReminderSchedule } = await import("./debtReminderScheduler");
+        return await updateDebtReminderSchedule(input);
       }),
     receiptVoucher: adminProcedure
       .input(

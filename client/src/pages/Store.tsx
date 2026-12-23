@@ -369,6 +369,34 @@ export default function Store() {
                     <span className="pointer-events-none">شحن المحفظة</span>
                   </Button>
                 </div>
+
+                {wallet && Number((wallet as any).balanceOwed || 0) > 0 && (
+                  <div className="relative z-10 mx-4 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/60 bg-amber-500/20 px-4 py-3 backdrop-blur-xs sm:mx-6 sm:mb-5">
+                    <div>
+                      <p className="text-xs font-black text-amber-200">
+                        ⏳ المبلغ المستحق للسداد (الآجل):{" "}
+                        <span className="text-sm font-black text-white tabular-nums">
+                          {formatPrice(String((wallet as any).balanceOwed))} ر.ي
+                        </span>
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-blue-100/90">
+                        حساب آجل مستقل عن رصيد الشراء المتاح — يرجى السداد عند التيسير.
+                      </p>
+                    </div>
+                    <a
+                      href={`https://wa.me/967777600474?text=${encodeURIComponent(
+                        `مرحباً إدارة شبكة الشامل نت، أود سداد / مراجعة المبلغ المستحق على حسابي (${formatPrice(
+                          String((wallet as any).balanceOwed)
+                        )} ر.ي). الاسم: ${user.name || ""}`
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-xl bg-white/95 px-3 py-1.5 text-xs font-black text-slate-900 shadow-xs transition hover:bg-amber-200"
+                    >
+                      💬 سداد / تواصل
+                    </a>
+                  </div>
+                )}
               </Card>
             )}
 
