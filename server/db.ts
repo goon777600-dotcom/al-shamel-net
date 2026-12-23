@@ -627,21 +627,42 @@ const RECEIPT_VOUCHER_SUM_SQL = sum(
   sql`CASE WHEN ${customerVouchers.type} = 'receipt' THEN ${customerVouchers.amount} ELSE 0 END`
 );
 
-export async function getCustomerBalanceOwed(userId: number): Promise<number> {
+const PREVIOUS_DEBT_VOUCHER_SUM_SQL = sum(
+  sql`CASE WHEN ${customerVouchers.type} = 'deposit' AND (${customerVouchers.voucherNumber} LIKE 'PREV-%' OR ${customerVouchers.paymentMethod} LIKE '%آجل سابق%' OR ${customerVouchers.paymentMethod} LIKE '%اجل سابق%' OR ${customerVouchers.paymentMethod} LIKE '%بدون محفظة%') THEN ${customerVouchers.amount} ELSE 0 END`
+);
+
+export async function getCustomerDebtBreakdown(userId: number): Promise<{
+  balanceOwed: number;
+  previousDebtTotal: number;
+  appDeferredTotal: number;
+  totalReceipts: number;
+}> {
   const db = await getDb();
-  if (!db) return 0;
+  if (!db) {
+    return { balanceOwed: 0, previousDebtTotal: 0, appDeferredTotal: 0, totalReceipts: 0 };
+  }
 
   const [summary] = await db
     .select({
       deferredDeposits: DEFERRED_VOUCHER_SUM_SQL,
+      previousDebt: PREVIOUS_DEBT_VOUCHER_SUM_SQL,
       totalReceipts: RECEIPT_VOUCHER_SUM_SQL,
     })
     .from(customerVouchers)
     .where(eq(customerVouchers.userId, userId));
 
   const totalDefDep = parseFloat(summary?.deferredDeposits?.toString() || "0");
-  const totalRec = parseFloat(summary?.totalReceipts?.toString() || "0");
-  return Math.max(0, totalDefDep - totalRec);
+  const previousDebtTotal = parseFloat(summary?.previousDebt?.toString() || "0");
+  const appDeferredTotal = Math.max(0, totalDefDep - previousDebtTotal);
+  const totalReceipts = parseFloat(summary?.totalReceipts?.toString() || "0");
+  const balanceOwed = Math.max(0, totalDefDep - totalReceipts);
+
+  return { balanceOwed, previousDebtTotal, appDeferredTotal, totalReceipts };
+}
+
+export async function getCustomerBalanceOwed(userId: number): Promise<number> {
+  const breakdown = await getCustomerDebtBreakdown(userId);
+  return breakdown.balanceOwed;
 }
 
 // Administrative overview from real application data; access is enforced in the router.
@@ -1943,6 +1964,7 @@ export async function getCustomerFinancialStatement(userId: number) {
   }
 
   const totalPaid = totalImmediatePaid + totalReceiptVouchers;
+  const totalAppDeposits = Math.max(0, totalDeposits - totalPreviousDebt);
   const balanceOwed = Math.max(0, totalDeferredDeposits - totalReceiptVouchers);
 
   return {
@@ -1954,6 +1976,7 @@ export async function getCustomerFinancialStatement(userId: number) {
     },
     walletBalance: wallet?.balance || "0.00",
     totalDeposits: totalDeposits.toFixed(2),
+    totalAppDeposits: totalAppDeposits.toFixed(2),
     totalPreviousDebt: totalPreviousDebt.toFixed(2),
     totalAppDeferred: totalAppDeferred.toFixed(2),
     totalReceipts: totalPaid.toFixed(2),

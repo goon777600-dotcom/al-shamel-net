@@ -18,8 +18,8 @@ export function isDebtReminderDue(
   const clock = getYemenClock(now);
   // Extract day of month from YYYY-MM-DD in Yemen time
   const dayOfMonth = Number(clock.dateKey.slice(8, 10));
-  // Run twice a month: 1st and 15th
-  if (dayOfMonth !== 1 && dayOfMonth !== 15) return false;
+  // Run once every month on the 1st
+  if (dayOfMonth !== 1) return false;
   if (schedule.lastSentDateYemen === clock.dateKey) return false;
 
   const currentMins = clock.hour * 60 + clock.minute;

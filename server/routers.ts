@@ -54,6 +54,7 @@ import {
   createCustomerPreviousDebt,
   createCustomerReceiptVoucher,
   getCustomerBalanceOwed,
+  getCustomerDebtBreakdown,
   getCustomerFinancialStatement,
   sendDebtReminderToCustomer,
   sendBulkDebtReminders,
@@ -428,14 +429,16 @@ export const appRouter = router({
 
   wallet: router({
     getBalance: protectedProcedure.query(async ({ ctx }) => {
-      const [wallet, balanceOwed] = await Promise.all([
+      const [wallet, debt] = await Promise.all([
         getOrCreateWallet(ctx.user.id),
-        getCustomerBalanceOwed(ctx.user.id),
+        getCustomerDebtBreakdown(ctx.user.id),
       ]);
       const base = wallet || { balance: "0", totalSpent: "0", totalTopUp: "0" };
       return {
         ...base,
-        balanceOwed: balanceOwed.toFixed(2),
+        balanceOwed: debt.balanceOwed.toFixed(2),
+        previousDebtTotal: debt.previousDebtTotal.toFixed(2),
+        appDeferredTotal: debt.appDeferredTotal.toFixed(2),
       };
     }),
     addBalance: adminProcedure

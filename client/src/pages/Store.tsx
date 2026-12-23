@@ -380,7 +380,17 @@ export default function Store() {
                         </span>
                       </p>
                       <p className="mt-0.5 text-[11px] text-blue-100/90">
-                        حساب آجل مستقل عن رصيد الشراء المتاح — يرجى السداد عند التيسير.
+                        {Number((wallet as any).previousDebtTotal || 0) > 0 ? (
+                          <>
+                            تفصيل المستحق:{" "}
+                            {Number((wallet as any).appDeferredTotal || 0) > 0 && (
+                              <span>{formatPrice(String((wallet as any).appDeferredTotal))} ر.ي لشراء الكروت + </span>
+                            )}
+                            <span>{formatPrice(String((wallet as any).previousDebtTotal))} ر.ي حساب سابق عليك</span>
+                          </>
+                        ) : (
+                          "حساب آجل مستقل عن رصيد الشراء المتاح — يرجى السداد عند التيسير."
+                        )}
                       </p>
                     </div>
                     <a

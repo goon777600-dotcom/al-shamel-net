@@ -206,8 +206,8 @@ export default function AdminCustomersManager() {
     onSuccess: (res) => {
       toast.success(
         res.isEnabled
-          ? "⏰ تم تفعيل التذكير التلقائي لأصحاب الآجل (يوم 1 و 15 من كل شهر الساعة 10 صباحاً)."
-          : "⏸️ تم إيقاف التذكير التلقائي لأصحاب الآجل."
+          ? "⏰ تم تفعيل التذكير الشهري التلقائي لأصحاب الآجل (أول كل شهر الساعة 10 صباحاً)."
+          : "⏸️ تم إيقاف التذكير الشهري التلقائي لأصحاب الآجل."
       );
       void refetchDebtSchedule();
     },
@@ -393,13 +393,28 @@ export default function AdminCustomersManager() {
     if (cleanTarget.startsWith("0")) cleanTarget = cleanTarget.replace(/^0+/, "");
     if (cleanTarget.length === 9) cleanTarget = `967${cleanTarget}`;
 
+    const appDepositsVal = parseFloat(
+      customerStatement.totalAppDeposits ||
+        String(
+          Math.max(
+            0,
+            parseFloat(customerStatement.totalDeposits || "0") - parseFloat(customerStatement.totalPreviousDebt || "0")
+          )
+        )
+    );
+    const prevDebtVal = parseFloat(customerStatement.totalPreviousDebt || "0");
+
     let text = `══════════════════════\n`;
     text += `🌐 *شبكة الشامل لخدمات الإنترنت*\n`;
     text += `📋 *كشف حساب العميل:* ${customerStatement.user.name || "العميل"}\n`;
     if (customerStatement.user.phone) text += `📱 *رقم الحساب:* ${customerStatement.user.phone}\n`;
     text += `📅 *التاريخ:* ${new Date().toLocaleDateString("ar-YE")}\n`;
     text += `══════════════════════\n`;
-    text += `➕ *إجمالي الإيداعات/المسحوبات:* ${parseFloat(customerStatement.totalDeposits).toLocaleString("ar-YE")} ر.ي\n`;
+    text += `💳 *تم إيداعها لشراء الكروت بالتطبيق:* ${appDepositsVal.toLocaleString("ar-YE")} ر.ي\n`;
+    if (prevDebtVal > 0) {
+      text += `📋 *عليك حساب سابق (قبل التطبيق):* ${prevDebtVal.toLocaleString("ar-YE")} ر.ي\n`;
+    }
+    text += `➕ *إجمالي الحساب الكلي:* ${parseFloat(customerStatement.totalDeposits).toLocaleString("ar-YE")} ر.ي\n`;
     text += `➖ *إجمالي المسدد (سندات القبض):* ${parseFloat(customerStatement.totalReceipts).toLocaleString("ar-YE")} ر.ي\n`;
     text += `──────────────────────\n`;
     if (customerStatement.isFullySettled) {
@@ -458,6 +473,16 @@ export default function AdminCustomersManager() {
       .join("");
 
     const isZero = customerStatement.isFullySettled;
+    const appDepositsPdf = parseFloat(
+      customerStatement.totalAppDeposits ||
+        String(
+          Math.max(
+            0,
+            parseFloat(customerStatement.totalDeposits || "0") - parseFloat(customerStatement.totalPreviousDebt || "0")
+          )
+        )
+    );
+    const prevDebtPdf = parseFloat(customerStatement.totalPreviousDebt || "0");
 
     const html = `
       <!DOCTYPE html>
@@ -470,7 +495,7 @@ export default function AdminCustomersManager() {
           body { font-family: 'Cairo', Tahoma, sans-serif; margin: 0; padding: 25px; color: #0f172a; background: #fff; }
           .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #07346d; padding-bottom: 15px; margin-bottom: 20px; }
           .logo { height: 75px; object-fit: contain; }
-          .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 25px; }
+          .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 25px; }
           .box { border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; text-align: center; }
           .box-title { font-size: 11px; font-weight: 700; color: #64748b; margin-bottom: 4px; }
           .box-value { font-size: 18px; font-weight: 900; }
@@ -502,9 +527,17 @@ export default function AdminCustomersManager() {
 
         <div class="summary-grid">
           <div class="box" style="border-color: #93c5fd; background: #eff6ff;">
-            <div class="box-title" style="color: #1e40af;">إجمالي الإيداعات (المنصرف)</div>
-            <div class="box-value" style="color: #1e3a8a;">${parseFloat(customerStatement.totalDeposits).toLocaleString("ar-YE")} <small style="font-size: 11px;">ر.ي</small></div>
+            <div class="box-title" style="color: #1e40af;">تم إيداعها لشراء الكروت</div>
+            <div class="box-value" style="color: #1e3a8a;">${appDepositsPdf.toLocaleString("ar-YE")} <small style="font-size: 11px;">ر.ي</small></div>
           </div>
+          ${
+            prevDebtPdf > 0
+              ? `<div class="box" style="border-color: #fcd34d; background: #fffbeb;">
+                  <div class="box-title" style="color: #b45309;">عليك حساب سابق</div>
+                  <div class="box-value" style="color: #92400e;">${prevDebtPdf.toLocaleString("ar-YE")} <small style="font-size: 11px;">ر.ي</small></div>
+                </div>`
+              : ""
+          }
           <div class="box" style="border-color: #86efac; background: #f0fdf4;">
             <div class="box-title" style="color: #15803d;">إجمالي المسدد (سندات القبض)</div>
             <div class="box-value" style="color: #14532d;">${parseFloat(customerStatement.totalReceipts).toLocaleString("ar-YE")} <small style="font-size: 11px;">ر.ي</small></div>
@@ -687,7 +720,7 @@ export default function AdminCustomersManager() {
               <span className="font-mono text-rose-700">{totalOwedAll.toLocaleString("ar-YE")} ر.ي</span>)
             </p>
             <p className="text-[11px] text-amber-800">
-              تذكير تلقائي كل يوم 1 و 15 بالشهر الساعة 10 صباحاً، أو أرسل التذكير يدوياً للجميع الآن.
+              تذكير شهري تلقائي أول كل شهر (يوم 1 الساعة 10 صباحاً)، ويمكنك تفعيله أو إيقافه أو الإرسال يدوياً الآن.
             </p>
           </div>
         </div>
@@ -709,7 +742,7 @@ export default function AdminCustomersManager() {
                 : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
             }`}
           >
-            {debtSchedule?.isEnabled ?? true ? "✅ التذكير التلقائي مفعّل" : "⏸️ التذكير التلقائي متوقف"}
+            {debtSchedule?.isEnabled ?? true ? "✅ التذكير الشهري مفعّل" : "⏸️ التذكير الشهري متوقف"}
           </Button>
 
           <Button
@@ -991,7 +1024,7 @@ export default function AdminCustomersManager() {
                       : "text-amber-800 hover:bg-amber-50"
                   }`}
                 >
-                  ⏳ آجل سابق
+                  ⏳ رصيد عليه سابق
                 </button>
                 <button
                   type="button"
@@ -1409,6 +1442,23 @@ export default function AdminCustomersManager() {
                       طباعة / كشف رسمي PDF بالشعار
                     </Button>
                   </div>
+
+                  {customerStatement && (
+                    <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 text-xs">
+                      <div className="rounded-lg bg-white border border-blue-100 px-3 py-2">
+                        <span className="block text-[10px] font-bold text-blue-700">💳 تم إيداعها لشراء الكروت</span>
+                        <span className="font-mono font-black text-blue-950 text-sm">
+                          {parseFloat(customerStatement.totalAppDeposits || "0").toLocaleString("ar-YE")} ر.ي
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-white border border-amber-200 px-3 py-2">
+                        <span className="block text-[10px] font-bold text-amber-800">📋 عليك حساب سابق</span>
+                        <span className="font-mono font-black text-amber-950 text-sm">
+                          {parseFloat(customerStatement.totalPreviousDebt || "0").toLocaleString("ar-YE")} ر.ي
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Vouchers History List */}
                   <div>
