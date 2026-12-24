@@ -316,6 +316,8 @@ type PackageAdminUpdate = {
   name: string;
   description: string;
   price: string;
+  originalPrice?: string | null;
+  promoLabel?: string | null;
   category: "card" | "subscription";
   size: "small" | "medium" | "large" | "huge";
   color: "green" | "blue" | "purple" | "gold";
@@ -332,10 +334,18 @@ export async function updatePackageFromAdmin(input: PackageAdminUpdate) {
   const [before] = await db.select().from(packages).where(eq(packages.id, input.id)).limit(1);
   if (!before) throw new Error("Package not found");
 
+  const normalizedOriginal =
+    input.originalPrice && Number(input.originalPrice) > Number(input.price)
+      ? Number(input.originalPrice).toFixed(2)
+      : null;
+  const normalizedPromoLabel = normalizedOriginal ? (input.promoLabel?.trim() || "عرض خاص") : null;
+
   const updateValues = {
     name: input.name,
     description: input.description,
     price: input.price,
+    originalPrice: normalizedOriginal,
+    promoLabel: normalizedPromoLabel,
     category: input.category,
     size: input.size,
     color: input.color,
@@ -358,6 +368,8 @@ export async function updatePackageFromAdmin(input: PackageAdminUpdate) {
           name: before.name,
           description: before.description,
           price: before.price,
+          originalPrice: before.originalPrice,
+          promoLabel: before.promoLabel,
           category: before.category,
           size: before.size,
           color: before.color,
@@ -378,11 +390,19 @@ export async function createPackageFromAdmin(input: PackageAdminCreate) {
   const db = await getDb();
   if (!db) throw new Error("Database unavailable");
 
+  const normalizedOriginal =
+    input.originalPrice && Number(input.originalPrice) > Number(input.price)
+      ? Number(input.originalPrice).toFixed(2)
+      : null;
+  const normalizedPromoLabel = normalizedOriginal ? (input.promoLabel?.trim() || "عرض خاص") : null;
+
   const newPackageId = await db.transaction(async (tx) => {
     const result = await tx.insert(packages).values({
       name: input.name,
       description: input.description,
       price: input.price,
+      originalPrice: normalizedOriginal,
+      promoLabel: normalizedPromoLabel,
       category: input.category,
       size: input.size,
       color: input.color,
@@ -405,6 +425,45 @@ export async function createPackageFromAdmin(input: PackageAdminCreate) {
 
   const [created] = await db.select().from(packages).where(eq(packages.id, newPackageId)).limit(1);
   return created;
+}
+
+export async function endPackageOfferFromAdmin(packageId: number, adminUserId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database unavailable");
+
+  const [pkg] = await db.select().from(packages).where(eq(packages.id, packageId)).limit(1);
+  if (!pkg) throw new Error("الباقة غير موجودة");
+
+  const restoredPrice =
+    pkg.originalPrice && Number(pkg.originalPrice) > 0 ? Number(pkg.originalPrice).toFixed(2) : pkg.price;
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(packages)
+      .set({
+        price: restoredPrice,
+        originalPrice: null,
+        promoLabel: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(packages.id, packageId));
+
+    await tx.insert(adminAuditLogs).values({
+      adminUserId,
+      action: "package.offer_ended",
+      targetType: "package",
+      targetId: packageId,
+      details: JSON.stringify({
+        beforePrice: pkg.price,
+        beforeOriginalPrice: pkg.originalPrice,
+        beforePromoLabel: pkg.promoLabel,
+        restoredPrice,
+      }),
+    });
+  });
+
+  const [updated] = await db.select().from(packages).where(eq(packages.id, packageId)).limit(1);
+  return updated;
 }
 
 export async function clonePackageFromAdmin(sourceId: number, adminUserId: number) {

@@ -514,6 +514,8 @@ type PackageListProps = {
     name: string;
     description: string | null;
     price: string;
+    originalPrice?: string | null;
+    promoLabel?: string | null;
     size: PackageSize;
   }>;
   isLoading: boolean;
@@ -544,13 +546,30 @@ function PackageList({ packages, isLoading, selectedPackage, isBuying, onBuy, fo
   return packages.map(pkg => {
     const style = packageStyle[pkg.size];
     const isThisPackageBuying = isBuying && selectedPackage === pkg.id;
+    const priceNum = Number(pkg.price);
+    const origNum = pkg.originalPrice ? Number(pkg.originalPrice) : 0;
+    const hasOffer = origNum > priceNum && priceNum > 0;
+    const discountPct = hasOffer ? Math.round(((origNum - priceNum) / origNum) * 100) : 0;
+    const savedAmt = hasOffer ? origNum - priceNum : 0;
 
     return (
       <Card
         key={pkg.id}
-        className={`relative overflow-hidden border-2 bg-gradient-to-br p-6 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg ${style.card}`}
+        className={`relative overflow-hidden border-2 bg-gradient-to-br p-6 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg ${
+          hasOffer ? "ring-2 ring-amber-400/70" : ""
+        } ${style.card}`}
       >
         <div className={`absolute inset-y-0 right-0 w-1.5 ${style.accent}`} aria-hidden="true" />
+        {hasOffer && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-gradient-to-l from-amber-100 via-amber-50 to-rose-50 px-3 py-1.5 text-xs font-black text-amber-950 shadow-xs">
+            <span>🔥 {pkg.promoLabel || "عرض خاص"}</span>
+            {discountPct > 0 && (
+              <span className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-black text-white">
+                خصم {discountPct}%
+              </span>
+            )}
+          </div>
+        )}
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <span className={`w-fit shrink-0 rounded-full px-3 py-1 text-xs font-black ${style.badge}`}>{style.label} · {style.meaning}</span>
           <div className="flex min-w-0 items-start gap-4">
@@ -564,10 +583,24 @@ function PackageList({ packages, isLoading, selectedPackage, isBuying, onBuy, fo
 
         <div className="flex items-end justify-between gap-4 border-t border-slate-900/5 pt-5">
           <div>
-            <p className="mb-1 text-xs font-bold text-slate-500">السعر المعتمد</p>
-            <p className="text-3xl font-black tabular-nums text-slate-950">
-              {formatPrice(pkg.price)} <span className="text-sm text-slate-600">ر.ي</span>
+            <p className="mb-1 text-xs font-bold text-slate-500">
+              {hasOffer ? "🔥 سعر العرض الحالي" : "السعر المعتمد"}
             </p>
+            <div className="flex flex-wrap items-baseline gap-2">
+              <p className="text-3xl font-black tabular-nums text-slate-950">
+                {formatPrice(pkg.price)} <span className="text-sm text-slate-600">ر.ي</span>
+              </p>
+              {hasOffer && pkg.originalPrice && (
+                <span className="text-base font-bold text-rose-500 line-through tabular-nums">
+                  {formatPrice(pkg.originalPrice)} ر.ي
+                </span>
+              )}
+            </div>
+            {hasOffer && savedAmt > 0 && (
+              <p className="mt-1 inline-block rounded-lg bg-emerald-100 px-2 py-0.5 text-[11px] font-black text-emerald-800">
+                وفّرت {formatPrice(String(savedAmt))} ر.ي
+              </p>
+            )}
           </div>
           <Button onClick={() => onBuy(pkg.id)} disabled={isBuying} className={`min-w-28 shadow-sm ${style.button}`}>
             {isThisPackageBuying ? <><Loader2 className="ml-2 h-4 w-4 animate-spin" />جارٍ التنفيذ</> : actionLabel}

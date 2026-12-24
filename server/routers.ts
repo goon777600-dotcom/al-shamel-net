@@ -79,6 +79,8 @@ const packageAdminInput = z.object({
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().min(2).max(280),
   price: z.coerce.number().positive().finite().max(1_000_000),
+  originalPrice: z.coerce.number().positive().finite().max(1_000_000).optional().nullable(),
+  promoLabel: z.string().trim().max(80).optional().nullable(),
   category: z.enum(["card", "subscription"]),
   size: z.enum(["small", "medium", "large", "huge"]),
   color: z.enum(["green", "blue", "purple", "gold"]),
@@ -344,6 +346,8 @@ export const appRouter = router({
           ...input,
           adminUserId: ctx.user.id,
           price: input.price.toFixed(2),
+          originalPrice: input.originalPrice ? input.originalPrice.toFixed(2) : null,
+          promoLabel: input.promoLabel || null,
         });
         return { success: true, package: updated } as const;
       }),
@@ -354,6 +358,8 @@ export const appRouter = router({
           ...input,
           adminUserId: ctx.user.id,
           price: input.price.toFixed(2),
+          originalPrice: input.originalPrice ? input.originalPrice.toFixed(2) : null,
+          promoLabel: input.promoLabel || null,
         });
         return { success: true, package: created } as const;
       }),
@@ -362,6 +368,48 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         const cloned = await clonePackageFromAdmin(input.sourceId, ctx.user.id);
         return { success: true, package: cloned } as const;
+      }),
+    endOffer: adminProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        const { endPackageOfferFromAdmin } = await import("./db");
+        const updated = await endPackageOfferFromAdmin(input.id, ctx.user.id);
+        return { success: true, package: updated } as const;
+      }),
+    broadcastOfferNotification: adminProcedure
+      .input(
+        z.object({
+          packageId: z.number().int().positive(),
+          title: z.string().trim().min(2).max(140),
+          body: z.string().trim().min(4).max(400),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { broadcastPushToAllUsers } = await import("./pushService");
+        const { recordBroadcastCampaign } = await import("./db");
+        const pushResult = await broadcastPushToAllUsers(
+          {
+            title: input.title,
+            body: input.body,
+            url: "/",
+            tag: `offer-pkg-${input.packageId}-${Date.now()}`,
+            data: { type: "package_offer", packageId: input.packageId },
+          },
+          true
+        );
+        await recordBroadcastCampaign({
+          adminId: ctx.user.id,
+          title: input.title,
+          body: input.body,
+          url: "/",
+          deliveredPushCount: pushResult.deliveredCount,
+          totalDevices: pushResult.totalDevices,
+        });
+        return {
+          success: true,
+          deliveredPushCount: pushResult.deliveredCount,
+          totalDevices: pushResult.totalDevices,
+        };
       }),
   }),
 

@@ -1037,6 +1037,8 @@ type PackageDraft = {
   name: string;
   description: string;
   price: string;
+  originalPrice: string;
+  promoLabel: string;
   category: "card" | "subscription";
   size: "small" | "medium" | "large" | "huge";
   color: "green" | "blue" | "purple" | "gold";
@@ -1047,6 +1049,14 @@ type PackageDraft = {
 };
 
 type NewPackageDraft = Omit<PackageDraft, "id">;
+
+const OCCASION_PROMO_PRESETS = [
+  "🎉 عرض العيد",
+  "🌙 عرض رمضان",
+  "🕌 عرض الجمعة",
+  "🔥 تخفيض 24 ساعة",
+  "✨ عرض خاص",
+];
 
 /**
  * Package Manager Component with User Manager Profile Mapping
@@ -1065,6 +1075,11 @@ function PackageManager() {
   const routerProfiles = routerProfilesData?.profiles || [];
   const [draft, setDraft] = useState<PackageDraft | null>(null);
   const [newDraft, setNewDraft] = useState<NewPackageDraft | null>(null);
+  const [offerNotifyDraft, setOfferNotifyDraft] = useState<{
+    packageId: number;
+    title: string;
+    body: string;
+  } | null>(null);
 
   const colorStyle = {
     green: "border-emerald-200 bg-emerald-50 text-emerald-800",
@@ -1089,6 +1104,8 @@ function PackageManager() {
     name: pkg.name,
     description: pkg.description || "",
     price: String(pkg.price),
+    originalPrice: pkg.originalPrice ? String(pkg.originalPrice) : "",
+    promoLabel: pkg.promoLabel || "",
     category: pkg.category,
     size: pkg.size,
     color: pkg.color as PackageDraft["color"],
@@ -1105,6 +1122,27 @@ function PackageManager() {
       toast.success("تم حفظ تعديل الباقة بنجاح.");
     },
     onError: error => toast.error(error.message || "تعذر حفظ تعديل الباقة."),
+  });
+
+  const endOfferMutation = trpc.packages.endOffer.useMutation({
+    onSuccess: async res => {
+      await refreshPackageViews();
+      setDraft(null);
+      toast.success(
+        `↩️ تم إنهاء العرض وإرجاع السعر السابق (${Number(res.package?.price || 0).toLocaleString("ar-YE")} ر.ي) بنجاح.`
+      );
+    },
+    onError: error => toast.error(error.message || "تعذر إنهاء العرض."),
+  });
+
+  const broadcastOfferMutation = trpc.packages.broadcastOfferNotification.useMutation({
+    onSuccess: res => {
+      setOfferNotifyDraft(null);
+      toast.success(
+        `📢 تم إرسال إشعار العرض للعملاء بنجاح (وصل إلى ${res.deliveredPushCount} من ${res.totalDevices} جهاز مفعل).`
+      );
+    },
+    onError: error => toast.error(error.message || "تعذر إرسال إشعار العرض."),
   });
 
   const createMutation = trpc.packages.create.useMutation({
@@ -1132,9 +1170,17 @@ function PackageManager() {
   const saveDraft = (event: React.FormEvent) => {
     event.preventDefault();
     if (!draft) return;
+    const priceNum = Number(draft.price);
+    const origNum = draft.originalPrice.trim() ? Number(draft.originalPrice) : null;
+    if (origNum !== null && origNum <= priceNum) {
+      toast.error("السعر السابق يجب أن يكون أكبر من سعر العرض الحالي ليظهر الخصم للعملاء.");
+      return;
+    }
     updateMutation.mutate({
       ...draft,
-      price: Number(draft.price),
+      price: priceNum,
+      originalPrice: origNum,
+      promoLabel: origNum ? (draft.promoLabel.trim() || "عرض خاص") : null,
       routerProfileName: draft.routerProfileName || null,
       timeLimit: draft.timeLimit || null,
       dataLimit: draft.dataLimit || null,
@@ -1144,12 +1190,40 @@ function PackageManager() {
   const createPackage = (event: React.FormEvent) => {
     event.preventDefault();
     if (!newDraft) return;
+    const priceNum = Number(newDraft.price);
+    const origNum = newDraft.originalPrice.trim() ? Number(newDraft.originalPrice) : null;
+    if (origNum !== null && origNum <= priceNum) {
+      toast.error("السعر السابق يجب أن يكون أكبر من سعر العرض الحالي.");
+      return;
+    }
     createMutation.mutate({
       ...newDraft,
-      price: Number(newDraft.price),
+      price: priceNum,
+      originalPrice: origNum,
+      promoLabel: origNum ? (newDraft.promoLabel.trim() || "عرض خاص") : null,
       routerProfileName: newDraft.routerProfileName || null,
       timeLimit: newDraft.timeLimit || null,
       dataLimit: newDraft.dataLimit || null,
+    });
+  };
+
+  const openOfferNotificationComposer = (pkg: {
+    id: number;
+    name: string;
+    price: string | number;
+    originalPrice?: string | number | null;
+    promoLabel?: string | null;
+  }) => {
+    const label = pkg.promoLabel?.trim() || "عرض خاص";
+    const newPriceTxt = Number(pkg.price).toLocaleString("ar-YE");
+    const hasOrig = pkg.originalPrice && Number(pkg.originalPrice) > Number(pkg.price);
+    const oldPriceTxt = hasOrig ? Number(pkg.originalPrice).toLocaleString("ar-YE") : "";
+    setOfferNotifyDraft({
+      packageId: pkg.id,
+      title: `${label} على ${pkg.name}!`,
+      body: hasOrig
+        ? `لا تفوّت العرض: احصل على ${pkg.name} الآن بسعر ${newPriceTxt} ر.ي فقط بدلاً من ${oldPriceTxt} ر.ي! ادخل التطبيق الآن 🚀`
+        : `عرض مميز على ${pkg.name} بسعر ${newPriceTxt} ر.ي فقط لفترة محدودة! ادخل التطبيق الآن 🚀`,
     });
   };
 
@@ -1159,6 +1233,8 @@ function PackageManager() {
       name: "باقة جديدة",
       description: "اكتب وصفاً واضحاً ومميزاً لهذه الباقة.",
       price: "1000",
+      originalPrice: "",
+      promoLabel: "",
       category: "card",
       size: "small",
       color: "green",
@@ -1239,9 +1315,46 @@ function PackageManager() {
                 type="number"
                 min="1"
                 step="0.01"
-                placeholder="السعر بالريال"
+                placeholder="السعر الحالي / سعر العرض بالريال"
                 className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
               />
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+              <p className="text-xs font-black text-amber-950">🔥 إعداد عرض وخصم اختياري (السعر السابق والمناسبة)</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input
+                  value={newDraft.originalPrice}
+                  onChange={event =>
+                    setNewDraft(current => (current ? { ...current, originalPrice: event.target.value } : current))
+                  }
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="السعر السابق قبل العرض (اتركه فارغاً إذا لا يوجد عرض)"
+                  className="h-10 rounded-xl border border-amber-200 bg-white px-3 text-xs font-semibold outline-none focus:border-amber-500"
+                />
+                <input
+                  value={newDraft.promoLabel}
+                  onChange={event =>
+                    setNewDraft(current => (current ? { ...current, promoLabel: event.target.value } : current))
+                  }
+                  maxLength={80}
+                  placeholder="عنوان المناسبة (مثال: 🎉 عرض العيد)"
+                  className="h-10 rounded-xl border border-amber-200 bg-white px-3 text-xs font-semibold outline-none focus:border-amber-500"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {OCCASION_PROMO_PRESETS.map(preset => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setNewDraft(current => (current ? { ...current, promoLabel: preset } : current))}
+                    className="rounded-lg border border-amber-200 bg-white px-2 py-0.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
             </div>
             <textarea
               value={newDraft.description}
@@ -1395,22 +1508,122 @@ function PackageManager() {
                       </button>
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <input
-                        value={draft.name}
-                        onChange={event => setDraft(current => (current ? { ...current, name: event.target.value } : current))}
-                        maxLength={120}
-                        placeholder="اسم الباقة"
-                        className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
-                      />
-                      <input
-                        value={draft.price}
-                        onChange={event => setDraft(current => (current ? { ...current, price: event.target.value } : current))}
-                        type="number"
-                        min="1"
-                        step="0.01"
-                        placeholder="السعر بالريال"
-                        className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
-                      />
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-600">اسم الباقة</label>
+                        <input
+                          value={draft.name}
+                          onChange={event => setDraft(current => (current ? { ...current, name: event.target.value } : current))}
+                          maxLength={120}
+                          placeholder="اسم الباقة"
+                          className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-bold text-slate-600">السعر الحالي / سعر العرض (ر.ي)</label>
+                        <input
+                          value={draft.price}
+                          onChange={event => setDraft(current => (current ? { ...current, price: event.target.value } : current))}
+                          type="number"
+                          min="1"
+                          step="0.01"
+                          placeholder="السعر بالريال"
+                          className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Promo / Offer controls (manual, zero background load) */}
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-black text-amber-950">🔥 العرض والمناسبة (السعر السابق وسعر العرض)</p>
+                        {pkg.originalPrice && Number(pkg.originalPrice) > Number(pkg.price) && (
+                          <button
+                            type="button"
+                            disabled={endOfferMutation.isPending}
+                            onClick={() => {
+                              if (
+                                confirm(
+                                  `هل تريد إنهاء العرض وإرجاع سعر (${pkg.name}) إلى السعر السابق (${Number(pkg.originalPrice).toLocaleString("ar-YE")} ر.ي)؟`
+                                )
+                              ) {
+                                endOfferMutation.mutate({ id: pkg.id });
+                              }
+                            }}
+                            className="rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-black text-rose-700 hover:bg-rose-50 cursor-pointer"
+                          >
+                            {endOfferMutation.isPending ? "جارٍ الإرجاع…" : "↩️ إنهاء العرض وإرجاع السعر السابق"}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                            السعر السابق قبل العرض (اختياري)
+                          </label>
+                          <input
+                            value={draft.originalPrice}
+                            onChange={event =>
+                              setDraft(current => (current ? { ...current, originalPrice: event.target.value } : current))
+                            }
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            placeholder="مثال: 500 (اتركه فارغاً لإلغاء العرض)"
+                            className="h-10 w-full rounded-xl border border-amber-200 bg-white px-3 text-xs font-semibold outline-none focus:border-amber-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                            اسم المناسبة / شارة العرض (اختياري)
+                          </label>
+                          <input
+                            value={draft.promoLabel}
+                            onChange={event =>
+                              setDraft(current => (current ? { ...current, promoLabel: event.target.value } : current))
+                            }
+                            maxLength={80}
+                            placeholder="مثال: 🎉 عرض العيد"
+                            className="h-10 w-full rounded-xl border border-amber-200 bg-white px-3 text-xs font-semibold outline-none focus:border-amber-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {OCCASION_PROMO_PRESETS.map(preset => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setDraft(current => (current ? { ...current, promoLabel: preset } : current))}
+                            className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold cursor-pointer transition ${
+                              draft.promoLabel === preset
+                                ? "border-amber-600 bg-amber-600 text-white"
+                                : "border-amber-200 bg-white text-amber-900 hover:bg-amber-100"
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+
+                      {draft.originalPrice.trim() && Number(draft.originalPrice) > Number(draft.price || 0) && (
+                        <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs font-bold text-slate-800">
+                          معاينة للعميل:{" "}
+                          <span className="text-amber-800 font-black">{draft.promoLabel.trim() || "عرض خاص"}</span> —{" "}
+                          <span className="text-rose-500 line-through font-mono">
+                            {Number(draft.originalPrice).toLocaleString("ar-YE")} ر.ي
+                          </span>{" "}
+                          ⬅{" "}
+                          <span className="text-emerald-700 font-black font-mono">
+                            {Number(draft.price || 0).toLocaleString("ar-YE")} ر.ي
+                          </span>{" "}
+                          (خصم{" "}
+                          {Math.round(
+                            ((Number(draft.originalPrice) - Number(draft.price || 0)) / Number(draft.originalPrice)) * 100
+                          )}
+                          %)
+                        </div>
+                      )}
                     </div>
                     <textarea
                       value={draft.description}
@@ -1539,13 +1752,31 @@ function PackageManager() {
                         ظاهرة
                       </label>
                     </div>
-                    <Button type="submit" disabled={updateMutation.isPending} className="h-10 w-full bg-blue-700 font-black hover:bg-blue-800">
-                      {updateMutation.isPending ? "جارٍ الحفظ…" : (
-                        <>
-                          <Save className="ml-2 h-4 w-4" /> حفظ التعديل
-                        </>
-                      )}
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="submit" disabled={updateMutation.isPending} className="h-10 flex-1 bg-blue-700 font-black hover:bg-blue-800 cursor-pointer">
+                        {updateMutation.isPending ? "جارٍ الحفظ…" : (
+                          <>
+                            <Save className="ml-2 h-4 w-4" /> حفظ التعديل
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() =>
+                          openOfferNotificationComposer({
+                            id: pkg.id,
+                            name: draft.name || pkg.name,
+                            price: draft.price || pkg.price,
+                            originalPrice: draft.originalPrice || pkg.originalPrice,
+                            promoLabel: draft.promoLabel || pkg.promoLabel,
+                          })
+                        }
+                        className="h-10 border-amber-300 bg-amber-50 text-amber-950 font-black hover:bg-amber-100 cursor-pointer"
+                      >
+                        <Megaphone className="ml-1.5 h-4 w-4 text-amber-700" /> إرسال إشعار العرض للعملاء
+                      </Button>
+                    </div>
                   </form>
                 ) : (
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -1568,6 +1799,11 @@ function PackageManager() {
                         >
                           {pkg.isActive ? "ظاهر للعميل" : "مخفي"}
                         </span>
+                        {pkg.originalPrice && Number(pkg.originalPrice) > Number(pkg.price) && (
+                          <span className="rounded-full border border-amber-300 bg-amber-100 px-2.5 py-1 text-[11px] font-black text-amber-950">
+                            🔥 {pkg.promoLabel || "عرض خاص"}
+                          </span>
+                        )}
                         {pkg.routerProfileName && (
                           <span
                             className={`rounded-full border px-2.5 py-1 text-[11px] font-black ${
@@ -1587,9 +1823,45 @@ function PackageManager() {
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
-                      <p className="text-lg font-black text-blue-800">
-                        {new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Number(pkg.price))} ر.ي
-                      </p>
+                      <div className="text-left">
+                        {pkg.originalPrice && Number(pkg.originalPrice) > Number(pkg.price) && (
+                          <p className="text-xs font-bold text-rose-500 line-through">
+                            {new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Number(pkg.originalPrice))} ر.ي
+                          </p>
+                        )}
+                        <p className="text-lg font-black text-blue-800">
+                          {new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Number(pkg.price))} ر.ي
+                        </p>
+                      </div>
+                      {pkg.originalPrice && Number(pkg.originalPrice) > Number(pkg.price) && (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => openOfferNotificationComposer(pkg)}
+                            className="border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100 font-black cursor-pointer"
+                          >
+                            <Megaphone className="ml-1.5 h-3.5 w-3.5" /> إشعار العرض
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={endOfferMutation.isPending}
+                            onClick={() => {
+                              if (
+                                confirm(
+                                  `هل تريد إنهاء العرض وإرجاع سعر (${pkg.name}) إلى السعر السابق (${Number(pkg.originalPrice).toLocaleString("ar-YE")} ر.ي)؟`
+                                )
+                              ) {
+                                endOfferMutation.mutate({ id: pkg.id });
+                              }
+                            }}
+                            className="border-rose-200 bg-white text-rose-700 hover:bg-rose-50 font-black cursor-pointer"
+                          >
+                            ↩️ إنهاء العرض
+                          </Button>
+                        </>
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
@@ -1612,6 +1884,65 @@ function PackageManager() {
                 )}
               </div>
             ))}
+          </div>
+        )}
+
+        {offerNotifyDraft && (
+          <div className="mt-5 rounded-2xl border-2 border-amber-300 bg-amber-50/90 p-4 space-y-3 shadow-md">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-black text-amber-950 flex items-center gap-1.5">
+                <Megaphone className="h-4 w-4 text-amber-700" /> إرسال إشعار العرض يدوياً لجميع العملاء
+              </p>
+              <button
+                type="button"
+                onClick={() => setOfferNotifyDraft(null)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-amber-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">عنوان الإشعار</label>
+                <Input
+                  value={offerNotifyDraft.title}
+                  onChange={e =>
+                    setOfferNotifyDraft(prev => (prev ? { ...prev, title: e.target.value } : prev))
+                  }
+                  className="bg-white text-xs font-black"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">نص الرسالة (تقدر تعدّلها قبل الإرسال)</label>
+                <textarea
+                  rows={3}
+                  value={offerNotifyDraft.body}
+                  onChange={e =>
+                    setOfferNotifyDraft(prev => (prev ? { ...prev, body: e.target.value } : prev))
+                  }
+                  className="w-full rounded-xl border border-amber-200 bg-white p-2.5 text-xs font-semibold outline-none focus:border-amber-500"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                disabled={broadcastOfferMutation.isPending}
+                onClick={() => broadcastOfferMutation.mutate(offerNotifyDraft)}
+                className="bg-amber-600 hover:bg-amber-700 text-white font-black text-xs h-9 px-4 cursor-pointer"
+              >
+                <Send className="ml-1.5 h-3.5 w-3.5" />
+                {broadcastOfferMutation.isPending ? "جارٍ الإرسال…" : "تأكيد إرسال الإشعار الآن لجميع العملاء"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setOfferNotifyDraft(null)}
+                className="h-9 text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </Button>
+            </div>
           </div>
         )}
       </Card>

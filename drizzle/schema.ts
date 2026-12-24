@@ -61,6 +61,8 @@ export const packages = mysqlTable("packages", {
   name: text("name").notNull(),
   description: text("description"),
   price: decimal("price", { precision: 10, scale: 2 }).notNull(),
+  originalPrice: decimal("originalPrice", { precision: 10, scale: 2 }),
+  promoLabel: varchar("promoLabel", { length: 80 }),
   category: mysqlEnum("category", ["card", "subscription"]).notNull(),
   size: mysqlEnum("size", ["small", "medium", "large", "huge"]).notNull(),
   color: varchar("color", { length: 20 }).notNull(),
