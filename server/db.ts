@@ -2390,6 +2390,108 @@ export async function getUserReferralStats(userId: number) {
   };
 }
 
+export async function changeUserPassword(input: {
+  userId: number;
+  currentPassword: string;
+  newPassword: string;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("قاعدة البيانات غير متاحة");
+
+  const nextPassword = input.newPassword.trim();
+  if (nextPassword.length < 4) {
+    throw new Error("كلمة المرور الجديدة يجب أن لا تقل عن 4 خانات");
+  }
+
+  const [user] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
+  if (!user) throw new Error("الحساب غير موجود");
+
+  if (user.password && user.password !== input.currentPassword) {
+    throw new Error("كلمة المرور الحالية غير صحيحة");
+  }
+
+  await db
+    .update(users)
+    .set({ password: nextPassword, updatedAt: new Date() })
+    .where(eq(users.id, input.userId));
+
+  try {
+    await db.insert(adminAuditLogs).values({
+      adminUserId: input.userId,
+      action: "auth.password_changed",
+      targetType: "user",
+      targetId: input.userId,
+      details: JSON.stringify({ userId: input.userId, selfService: true }),
+    });
+  } catch (e) {
+    console.warn("[Auth] Audit log warning on password change:", e);
+  }
+
+  return { success: true as const };
+}
+
+export async function adminResetUserPassword(input: {
+  userId: number;
+  newPassword: string;
+  adminId: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("قاعدة البيانات غير متاحة");
+
+  const nextPassword = input.newPassword.trim();
+  if (nextPassword.length < 4) {
+    throw new Error("كلمة المرور الجديدة يجب أن لا تقل عن 4 خانات");
+  }
+
+  const [target] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
+  if (!target) throw new Error("العميل غير موجود");
+
+  if (target.role === "admin" && target.id !== input.adminId) {
+    throw new Error("لا يمكن تغيير كلمة مرور مدير آخر");
+  }
+
+  await db
+    .update(users)
+    .set({ password: nextPassword, updatedAt: new Date() })
+    .where(eq(users.id, input.userId));
+
+  try {
+    await db.insert(adminAuditLogs).values({
+      adminUserId: input.adminId,
+      action: "admin.password_reset",
+      targetType: "user",
+      targetId: input.userId,
+      details: JSON.stringify({ userId: input.userId, userName: target.name }),
+    });
+  } catch (e) {
+    console.warn("[Admin] Audit log warning on password reset:", e);
+  }
+
+  await createNotification({
+    userId: input.userId,
+    type: "system",
+    title: "🔑 تم تحديث كلمة مرور حسابك",
+    content: "تم تعيين كلمة مرور جديدة لحسابك من قِبل إدارة الشبكة. يمكنك تسجيل الدخول بها الآن.",
+    data: JSON.stringify({ type: "password_reset" }),
+  });
+
+  try {
+    const { notifyUserPush } = await import("./pushService");
+    notifyUserPush(input.userId, {
+      title: "🔑 تم تحديث كلمة مرور حسابك",
+      body: "تم تعيين كلمة مرور جديدة لحسابك من الإدارة — يمكنك استخدامها الآن لتسجيل الدخول.",
+      url: "/settings",
+      tag: `pwd-reset-${input.userId}`,
+    }).catch(() => {});
+  } catch {}
+
+  return {
+    success: true as const,
+    userName: target.name,
+    userPhone: target.email,
+  };
+}
+
 
 
 

@@ -56,6 +56,8 @@ import {
   getCustomerBalanceOwed,
   getCustomerDebtBreakdown,
   getCustomerFinancialStatement,
+  changeUserPassword,
+  adminResetUserPassword,
   sendDebtReminderToCustomer,
   sendBulkDebtReminders,
   createCustomerAccountFromAdmin,
@@ -323,6 +325,27 @@ export const appRouter = router({
         success: true,
       } as const;
     }),
+    changePassword: protectedProcedure
+      .input(
+        z.object({
+          currentPassword: z.string().min(1, "يرجى إدخال كلمة المرور الحالية"),
+          newPassword: z.string().trim().min(4, "كلمة المرور الجديدة يجب أن لا تقل عن 4 خانات").max(100),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await changeUserPassword({
+            userId: ctx.user.id,
+            currentPassword: input.currentPassword,
+            newPassword: input.newPassword,
+          });
+        } catch (err: any) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: err?.message || "تعذر تغيير كلمة المرور",
+          });
+        }
+      }),
   }),
 
   packages: router({
@@ -488,6 +511,9 @@ export const appRouter = router({
         previousDebtTotal: debt.previousDebtTotal.toFixed(2),
         appDeferredTotal: debt.appDeferredTotal.toFixed(2),
       };
+    }),
+    getMyStatement: protectedProcedure.query(async ({ ctx }) => {
+      return await getCustomerFinancialStatement(ctx.user.id);
     }),
     addBalance: adminProcedure
       .input(
@@ -1043,6 +1069,20 @@ export const appRouter = router({
       .input(z.object({ userId: z.number().int().positive() }))
       .query(async ({ input }) => {
         return await getCustomerFinancialStatement(input.userId);
+      }),
+    resetPassword: adminProcedure
+      .input(
+        z.object({
+          userId: z.number().int().positive(),
+          newPassword: z.string().trim().min(4, "كلمة المرور يجب أن لا تقل عن 4 خانات").max(100),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        return await adminResetUserPassword({
+          userId: input.userId,
+          newPassword: input.newPassword,
+          adminId: ctx.user.id,
+        });
       }),
     createAccount: adminProcedure
       .input(

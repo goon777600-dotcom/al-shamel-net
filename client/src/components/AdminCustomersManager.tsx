@@ -36,6 +36,7 @@ import {
   Sparkles,
   Gift,
   BellRing,
+  KeyRound,
 } from "lucide-react";
 import { useState, useMemo } from "react";
 import { toast } from "sonner";
@@ -62,6 +63,11 @@ export default function AdminCustomersManager() {
   const [prevDebtAmount, setPrevDebtAmount] = useState("");
   const [prevDebtNotes, setPrevDebtNotes] = useState("");
   const [prevDebtNotify, setPrevDebtNotify] = useState(true);
+
+  // Admin Reset Customer Password State
+  const [resetPwdOpen, setResetPwdOpen] = useState(false);
+  const [resetPwdValue, setResetPwdValue] = useState("123456");
+  const [lastResetPwd, setLastResetPwd] = useState<string | null>(null);
 
   // Free Gift Deposit Form State (Manual gift - zero impact on treasury or customer debt)
   const [giftAmount, setGiftAmount] = useState("");
@@ -213,6 +219,16 @@ export default function AdminCustomersManager() {
     },
     onError: (err) => {
       toast.error(err.message || "تعذر تحديث جدول التذكير");
+    },
+  });
+
+  const resetPasswordMutation = trpc.usersAdmin.resetPassword.useMutation({
+    onSuccess: (res) => {
+      toast.success(`🔑 تم تعيين كلمة المرور الجديدة للعميل (${res.userName || "العميل"}) بنجاح!`);
+      setLastResetPwd(resetPwdValue.trim());
+    },
+    onError: (err) => {
+      toast.error(err.message || "تعذر تعيين كلمة المرور");
     },
   });
 
@@ -893,6 +909,8 @@ export default function AdminCustomersManager() {
           if (!open) {
             setSelectedCustomer(null);
             setActiveCustomerTab("overview");
+            setResetPwdOpen(false);
+            setLastResetPwd(null);
           }
         }}
       >
@@ -1554,40 +1572,136 @@ export default function AdminCustomersManager() {
                 </div>
               )}
 
-              {/* Bottom: Administrative Actions (حظر / إزالة) */}
+              {/* Bottom: Administrative Actions (كلمة المرور / حظر / إزالة) */}
               {currentSelected.role !== "admin" && (
-                <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-xs">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => handleToggleBlock(currentSelected.id, currentSelected.status || "active", currentSelected.name)}
-                    disabled={blockMutation.isPending}
-                    className={`h-8 px-2.5 text-xs font-bold ${
-                      currentSelected.status === "blocked"
-                        ? "border-emerald-300 text-emerald-700 hover:bg-emerald-50"
-                        : "border-amber-300 text-amber-800 hover:bg-amber-50"
-                    }`}
-                  >
-                    {currentSelected.status === "blocked" ? (
-                      <>
-                        <CheckCircle className="ml-1 h-3.5 w-3.5 text-emerald-600" /> فك الحظر عن العميل
-                      </>
-                    ) : (
-                      <>
-                        <Ban className="ml-1 h-3.5 w-3.5 text-amber-600" /> حظر حساب العميل
-                      </>
-                    )}
-                  </Button>
+                <div className="pt-3 border-t border-slate-200 space-y-2.5 text-xs">
+                  {resetPwdOpen && (
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-black text-indigo-950 flex items-center gap-1.5">
+                          <KeyRound className="h-4 w-4 text-indigo-700" /> تعيين كلمة مرور جديدة للعميل
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetPwdOpen(false);
+                            setLastResetPwd(null);
+                          }}
+                          className="text-[11px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                        >
+                          إغلاق
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Input
+                          value={resetPwdValue}
+                          onChange={(e) => setResetPwdValue(e.target.value)}
+                          placeholder="أدخل كلمة مرور (4 خانات+)"
+                          className="h-9 flex-1 bg-white font-mono text-xs font-bold"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setResetPwdValue("123456")}
+                          className="h-9 bg-white text-xs font-bold cursor-pointer"
+                        >
+                          123456
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={resetPasswordMutation.isPending || resetPwdValue.trim().length < 4}
+                          onClick={() =>
+                            resetPasswordMutation.mutate({
+                              userId: currentSelected.id,
+                              newPassword: resetPwdValue.trim(),
+                            })
+                          }
+                          className="h-9 bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-black cursor-pointer"
+                        >
+                          {resetPasswordMutation.isPending ? "جارٍ الحفظ…" : "حفظ كلمة المرور"}
+                        </Button>
+                      </div>
+                      {lastResetPwd && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-emerald-900">
+                          <span>
+                            ✅ كلمة المرور الحالية: <code className="font-mono font-black">{lastResetPwd}</code>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const phone = currentSelected.email || "";
+                              let cleanTarget = phone.replace(/[^0-9]/g, "");
+                              if (cleanTarget.startsWith("0")) cleanTarget = cleanTarget.replace(/^0+/, "");
+                              if (cleanTarget.length === 9) cleanTarget = `967${cleanTarget}`;
+                              const msg =
+                                `مرحباً أخي *${currentSelected.name || "الكريم"}* 🌹\n` +
+                                `تم تحديث كلمة مرور حسابك في تطبيق *الشامل لخدمات الإنترنت*:\n` +
+                                `📱 رقم الحساب: ${currentSelected.email || "-"}\n` +
+                                `🔑 كلمة المرور الجديدة: *${lastResetPwd}*\n` +
+                                `يمكنك الدخول الآن وتغييرها في أي وقت من صفحة إعداداتي.`;
+                              const url = cleanTarget
+                                ? `https://wa.me/${cleanTarget}?text=${encodeURIComponent(msg)}`
+                                : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                              window.open(url, "_blank");
+                            }}
+                            className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[10px] font-black text-white hover:bg-emerald-700 cursor-pointer"
+                          >
+                            <MessageCircle className="h-3 w-3" /> إرسالها للعميل واتساب
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => handleDelete(currentSelected.id, currentSelected.name)}
-                    disabled={deleteMutation.isPending}
-                    className="h-8 px-2.5 text-xs font-bold border-rose-200 text-rose-700 hover:bg-rose-50"
-                  >
-                    <Trash2 className="ml-1 h-3.5 w-3.5 text-rose-600" /> إزالة العميل نهائياً
-                  </Button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setResetPwdOpen((v) => !v);
+                          setLastResetPwd(null);
+                        }}
+                        className="h-8 px-2.5 text-xs font-bold border-indigo-200 text-indigo-800 hover:bg-indigo-50 cursor-pointer"
+                      >
+                        <KeyRound className="ml-1 h-3.5 w-3.5 text-indigo-600" /> تعيين كلمة مرور
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleToggleBlock(currentSelected.id, currentSelected.status || "active", currentSelected.name)}
+                        disabled={blockMutation.isPending}
+                        className={`h-8 px-2.5 text-xs font-bold ${
+                          currentSelected.status === "blocked"
+                            ? "border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                            : "border-amber-300 text-amber-800 hover:bg-amber-50"
+                        }`}
+                      >
+                        {currentSelected.status === "blocked" ? (
+                          <>
+                            <CheckCircle className="ml-1 h-3.5 w-3.5 text-emerald-600" /> فك الحظر عن العميل
+                          </>
+                        ) : (
+                          <>
+                            <Ban className="ml-1 h-3.5 w-3.5 text-amber-600" /> حظر حساب العميل
+                          </>
+                        )}
+                      </Button>
+                    </div>
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleDelete(currentSelected.id, currentSelected.name)}
+                      disabled={deleteMutation.isPending}
+                      className="h-8 px-2.5 text-xs font-bold border-rose-200 text-rose-700 hover:bg-rose-50"
+                    >
+                      <Trash2 className="ml-1 h-3.5 w-3.5 text-rose-600" /> إزالة العميل نهائياً
+                    </Button>
+                  </div>
                 </div>
               )}
             </div>

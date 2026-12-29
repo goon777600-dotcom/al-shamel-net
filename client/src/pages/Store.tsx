@@ -4,7 +4,7 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Crown, Gem, Loader2, Wifi, Zap, ShieldCheck, UserCheck, BarChart3, LogOut, LogIn, ShoppingBag, Settings2, Copy, Check, Sparkles } from "lucide-react";
+import { Crown, Gem, Loader2, Wifi, Zap, ShieldCheck, UserCheck, BarChart3, LogOut, LogIn, ShoppingBag, Settings2, Copy, Check, Sparkles, FileText, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 import TopUpModal from "@/components/TopUpModal";
 import PurchaseSuccessModal from "@/components/PurchaseSuccessModal";
@@ -312,6 +312,22 @@ export default function Store() {
               <Button
                 size="sm"
                 variant="outline"
+                onClick={() => window.location.assign("/history?tab=statement")}
+                className="border-blue-200 bg-blue-50/70 text-blue-900 font-bold hover:bg-blue-100 cursor-pointer"
+              >
+                <FileText className="ml-1.5 h-4 w-4" /> كشف حسابي
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => window.location.assign("/settings")}
+                className="border-slate-200 bg-slate-50 text-slate-800 font-bold hover:bg-slate-100 cursor-pointer"
+              >
+                <KeyRound className="ml-1.5 h-4 w-4" /> إعداداتي
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
                 onClick={handleLogout}
                 disabled={isLoggingOut}
                 className="border-slate-300 text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
@@ -356,18 +372,32 @@ export default function Store() {
                       {wallet ? formatPrice(wallet.balance) : "0"} <span className="text-base font-bold">ر.ي</span>
                     </p>
                   </div>
-                  <Button
-                    type="button"
-                    size="lg"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setTopUpOpen(true);
-                    }}
-                    className="relative z-20 inline-flex items-center justify-center gap-2 bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-black shadow-lg shadow-amber-500/25 cursor-pointer text-sm sm:text-base px-6 py-2.5 transition select-none"
-                  >
-                    <span className="pointer-events-none text-base">💰</span>
-                    <span className="pointer-events-none">شحن المحفظة</span>
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="lg"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setTopUpOpen(true);
+                      }}
+                      className="relative z-20 inline-flex items-center justify-center gap-2 bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-black shadow-lg shadow-amber-500/25 cursor-pointer text-sm sm:text-base px-6 py-2.5 transition select-none"
+                    >
+                      <span className="pointer-events-none text-base">💰</span>
+                      <span className="pointer-events-none">شحن المحفظة</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="lg"
+                      variant="outline"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        window.location.assign("/history?tab=statement");
+                      }}
+                      className="relative z-20 border-white/35 bg-white/15 text-white hover:bg-white/25 font-black text-xs sm:text-sm px-4 py-2.5 cursor-pointer"
+                    >
+                      <FileText className="ml-1.5 h-4 w-4" /> كشف حسابي
+                    </Button>
+                  </div>
                 </div>
 
                 {wallet && Number((wallet as any).balanceOwed || 0) > 0 && (
