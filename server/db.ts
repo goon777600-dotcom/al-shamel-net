@@ -742,11 +742,13 @@ export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
       depositsByMethod: [] as Array<{ method: string; total: string; count: number }>,
       recentDeposits: [] as Array<{
         id: number;
+        userId: number;
         amount: string;
         method: string;
         referenceNumber: string | null;
         senderName: string | null;
         createdAt: Date;
+        reviewedAt: Date | null;
         userName: string | null;
         userPhone: string | null;
       }>,
@@ -757,9 +759,11 @@ export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
   const purchaseFilter = periodStart ? gte(purchases.createdAt, periodStart) : undefined;
 
   // Cash treasury filter: only approved REAL cash/bank deposits & receipt settlements (strictly excludes unpaid deferred 'آجل')
+  // Uses approval timestamp (reviewedAt) so previously submitted requests approved today count under today's cashbox!
   const notDeferredCond = sql`NOT (${topUpRequests.method} LIKE '%آجل%' OR ${topUpRequests.method} LIKE '%اجل%' OR ${topUpRequests.method} LIKE '%بانتظار السداد%')`;
+  const effectiveDepositDateSql = sql`COALESCE(${topUpRequests.reviewedAt}, ${topUpRequests.createdAt})`;
   const depositFilter = periodStart
-    ? and(eq(topUpRequests.status, "approved"), notDeferredCond, gte(topUpRequests.createdAt, periodStart))
+    ? and(eq(topUpRequests.status, "approved"), notDeferredCond, gte(effectiveDepositDateSql, periodStart))
     : and(eq(topUpRequests.status, "approved"), notDeferredCond);
 
   const [
@@ -807,18 +811,20 @@ export async function getAdminOverview(period: AdminOverviewPeriod = "today") {
     db
       .select({
         id: topUpRequests.id,
+        userId: topUpRequests.userId,
         amount: topUpRequests.amount,
         method: topUpRequests.method,
         referenceNumber: topUpRequests.referenceNumber,
         senderName: topUpRequests.senderName,
         createdAt: topUpRequests.createdAt,
+        reviewedAt: topUpRequests.reviewedAt,
         userName: users.name,
         userPhone: users.email,
       })
       .from(topUpRequests)
       .leftJoin(users, eq(topUpRequests.userId, users.id))
       .where(depositFilter)
-      .orderBy(desc(topUpRequests.createdAt))
+      .orderBy(desc(effectiveDepositDateSql))
       .limit(1000),
     db
       .select({

@@ -2,6 +2,13 @@ import { useState, useMemo } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   Landmark,
   ArrowDownLeft,
   CircleDollarSign,
@@ -11,18 +18,18 @@ import {
   Check,
   Scale,
   Calendar,
-  Sparkles,
-  TrendingUp,
   Receipt,
-  FileSpreadsheet,
   Search,
-  Filter,
   Download,
   ChevronDown,
-  ChevronUp,
+  ChevronLeft,
   Clock,
+  Users,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
+
+type PeriodKey = "today" | "week" | "month" | "all";
 
 interface MethodStat {
   method: string;
@@ -32,18 +39,22 @@ interface MethodStat {
 
 interface DepositRow {
   id: number;
+  userId?: number;
   amount: string;
   method: string;
   referenceNumber: string | null;
   senderName: string | null;
   createdAt: string | Date;
+  reviewedAt?: string | Date | null;
   userName: string | null;
   userPhone: string | null;
 }
 
 interface TreasuryProps {
-  period: "today" | "week" | "month" | "all";
+  period: PeriodKey;
   periodLabel: string;
+  onPeriodChange?: (next: PeriodKey) => void;
+  isRefreshing?: boolean;
   totalDeposits: string | number;
   depositsCount: number;
   totalDeferredOwed?: string | number;
@@ -54,9 +65,29 @@ interface TreasuryProps {
   recentDeposits?: DepositRow[];
 }
 
+const PERIOD_OPTIONS: Array<{ key: PeriodKey; label: string }> = [
+  { key: "today", label: "اليوم" },
+  { key: "week", label: "هذا الأسبوع" },
+  { key: "month", label: "هذا الشهر" },
+  { key: "all", label: "الكل" },
+];
+
+function getEffectiveDate(dep: DepositRow): Date {
+  return new Date(dep.reviewedAt || dep.createdAt);
+}
+
+function hasDifferentRequestDay(dep: DepositRow): boolean {
+  if (!dep.reviewedAt) return false;
+  const rev = new Date(dep.reviewedAt);
+  const req = new Date(dep.createdAt);
+  return Math.abs(rev.getTime() - req.getTime()) > 10 * 60 * 1000 && rev.toDateString() !== req.toDateString();
+}
+
 export default function AdminTreasuryManager({
   period,
   periodLabel,
+  onPeriodChange,
+  isRefreshing = false,
   totalDeposits,
   depositsCount,
   totalDeferredOwed = 0,
@@ -71,6 +102,11 @@ export default function AdminTreasuryManager({
   const [selectedMethod, setSelectedMethod] = useState<string>("all");
   const [visibleCount, setVisibleCount] = useState<number>(20);
 
+  // Interactive Bank Box Drill-Down State
+  const [activeBankBox, setActiveBankBox] = useState<string | null>(null);
+  const [bankSearchQuery, setBankSearchQuery] = useState("");
+  const [selectedDepositorKey, setSelectedDepositorKey] = useState<string | null>(null);
+
   // Available unique methods from data
   const availableMethods = useMemo(() => {
     const set = new Set<string>();
@@ -80,7 +116,7 @@ export default function AdminTreasuryManager({
     return Array.from(set);
   }, [recentDeposits]);
 
-  // Filtered deposits
+  // Filtered deposits for the bottom main ledger
   const filteredDeposits = useMemo(() => {
     return recentDeposits.filter((dep) => {
       if (selectedMethod !== "all" && dep.method !== selectedMethod) {
@@ -101,7 +137,6 @@ export default function AdminTreasuryManager({
     });
   }, [recentDeposits, selectedMethod, searchQuery]);
 
-  // Total amount of filtered deposits
   const filteredTotal = useMemo(() => {
     return filteredDeposits.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
   }, [filteredDeposits]);
@@ -110,22 +145,93 @@ export default function AdminTreasuryManager({
     return filteredDeposits.slice(0, visibleCount);
   }, [filteredDeposits, visibleCount]);
 
-  const exportToCsv = () => {
-    if (filteredDeposits.length === 0) {
+  // Active Bank Box Data (Deposits & Grouped Depositors for the clicked Bank Card)
+  const bankBoxDeposits = useMemo(() => {
+    if (!activeBankBox) return [];
+    return recentDeposits.filter((dep) => dep.method === activeBankBox);
+  }, [recentDeposits, activeBankBox]);
+
+  const bankBoxTotal = useMemo(() => {
+    return bankBoxDeposits.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
+  }, [bankBoxDeposits]);
+
+  const bankDepositors = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        key: string;
+        userName: string;
+        userPhone: string | null;
+        totalAmount: number;
+        count: number;
+        latestDate: Date;
+        rows: DepositRow[];
+      }
+    >();
+
+    for (const dep of bankBoxDeposits) {
+      const key = dep.userId ? `u-${dep.userId}` : `n-${dep.userName || dep.senderName || dep.id}`;
+      const displayName = dep.userName || dep.senderName || "عميل";
+      const effDate = getEffectiveDate(dep);
+      const existing = groups.get(key);
+      if (existing) {
+        existing.totalAmount += Number(dep.amount) || 0;
+        existing.count += 1;
+        if (effDate > existing.latestDate) existing.latestDate = effDate;
+        existing.rows.push(dep);
+      } else {
+        groups.set(key, {
+          key,
+          userName: displayName,
+          userPhone: dep.userPhone,
+          totalAmount: Number(dep.amount) || 0,
+          count: 1,
+          latestDate: effDate,
+          rows: [dep],
+        });
+      }
+    }
+
+    let list = Array.from(groups.values()).sort((a, b) => b.totalAmount - a.totalAmount);
+    if (bankSearchQuery.trim()) {
+      const q = bankSearchQuery.trim().toLowerCase();
+      list = list.filter(
+        (g) =>
+          g.userName.toLowerCase().includes(q) ||
+          (g.userPhone && g.userPhone.toLowerCase().includes(q)) ||
+          g.rows.some(
+            (r) =>
+              (r.referenceNumber && r.referenceNumber.toLowerCase().includes(q)) ||
+              (r.senderName && r.senderName.toLowerCase().includes(q))
+          )
+      );
+    }
+    return list;
+  }, [bankBoxDeposits, bankSearchQuery]);
+
+  const selectedDepositor = useMemo(() => {
+    if (!selectedDepositorKey) return null;
+    return bankDepositors.find((d) => d.key === selectedDepositorKey) || null;
+  }, [bankDepositors, selectedDepositorKey]);
+
+  const exportCsvRows = (rowsToExport: DepositRow[], filePrefix: string) => {
+    if (rowsToExport.length === 0) {
       toast.error("لا توجد عمليات للتصدير في هذه الفترة");
       return;
     }
     const headers = [
       "م",
-      "التاريخ والوقت",
+      "تاريخ القبول الفعلي",
+      "تاريخ الطلب الأصلي",
       "اسم العميل",
       "رقم الهاتف",
       "طريقة الدفع",
       "رقم السند/الإشعار",
       "المبلغ المودع (ر.ي)",
     ];
-    const rows = filteredDeposits.map((dep, idx) => [
+    const rows = rowsToExport.map((dep, idx) => [
       idx + 1,
+      `"${getEffectiveDate(dep).toLocaleString("ar-YE")}"`,
       `"${new Date(dep.createdAt).toLocaleString("ar-YE")}"`,
       `"${(dep.userName || "عميل").replace(/"/g, '""')}"`,
       `"${(dep.userPhone || "").replace(/"/g, '""')}"`,
@@ -139,7 +245,7 @@ export default function AdminTreasuryManager({
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.setAttribute("download", `كشف_إيداعات_الشامل_${period}_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute("download", `${filePrefix}_${period}_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -182,7 +288,7 @@ export default function AdminTreasuryManager({
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-600">
-              متابعة ومطابقة المبالغ النقدية الواصلة للتطبيق مع رصيد حسابك في بنك الشمول وصندوق الكاش.
+              متابعة ومطابقة المبالغ النقدية الواصلة للتطبيق حسب تاريخ القبول الفعلي، مع تقارير كل بنك ومودعيه.
             </p>
           </div>
         </div>
@@ -209,7 +315,7 @@ export default function AdminTreasuryManager({
             {formatMoney(depositsNum)} <span className="text-sm font-bold">ر.ي</span>
           </p>
           <p className="mt-1.5 text-[11px] font-bold text-slate-500">
-            {depositsCount} عملية مقبوضة فعلياً ({periodLabel}) — بدون الآجل
+            {depositsCount} عملية مقبولة ({periodLabel}) — بتاريخ القبول الفعلي
           </p>
         </div>
 
@@ -270,7 +376,7 @@ export default function AdminTreasuryManager({
             <div>
               <p className="text-xs font-black text-amber-200">مطابقة الصندوق النقدي (كاش وبنك حقيقي 100%):</p>
               <p className="text-xs text-emerald-100 leading-relaxed">
-                الكاش والبنوك المقبوضة فعلياً ({formatMoney(depositsNum)} ر.ي) مفصولة تماماً عن الآجل عند العملاء ({formatMoney(deferredNum)} ر.ي) — ولا يدخل الآجل إلى الصندوق النقدي إلا لحظة السداد بسند قبض.
+                الكاش والبنوك المقبوضة فعلياً ({formatMoney(depositsNum)} ر.ي) مفصولة تماماً عن الآجل عند العملاء ({formatMoney(deferredNum)} ر.ي) — وتُنسب تلقائياً إلى تاريخ قبول الحوالة الفعلي.
               </p>
             </div>
           </div>
@@ -280,16 +386,18 @@ export default function AdminTreasuryManager({
         </div>
       </div>
 
-      {/* Method Breakdown */}
+      {/* Interactive Bank / Payment Method Boxes */}
       <div className="mb-6">
-        <h3 className="mb-3 flex items-center gap-2 text-sm font-black text-slate-900">
-          <Building2 className="h-4 w-4 text-emerald-700" />
-          توزيع المبالغ المودعة حسب القناة البنكية / الكاش:
-        </h3>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-black text-slate-900">
+            <Building2 className="h-4 w-4 text-emerald-700" />
+            توزيع المبالغ حسب البنك / قناة الدفع — <span className="text-emerald-700">اضغط على أي مربع لعرض تفاصيل المودعين والتقارير:</span>
+          </h3>
+        </div>
 
         {depositsByMethod.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs font-bold text-slate-500">
-            لا توجد إيداعات مسجلة ضمن {periodLabel}. ستظهر هنا المبالغ مفصلة لكل بنك فور شحن العملاء.
+            لا توجد إيداعات معتمدة ضمن ({periodLabel}). ستظهر هنا مربعات البنوك فور اعتماد أي طلب أو إيداع.
           </div>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -300,16 +408,25 @@ export default function AdminTreasuryManager({
               const isCash = item.method.includes("كاش");
 
               return (
-                <div
+                <button
                   key={idx}
-                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-emerald-300"
+                  type="button"
+                  onClick={() => {
+                    setActiveBankBox(item.method);
+                    setSelectedMethod(item.method);
+                    setBankSearchQuery("");
+                    setSelectedDepositorKey(null);
+                  }}
+                  className="group w-full rounded-2xl border-2 border-slate-200 bg-white p-4 text-right shadow-sm transition-all hover:-translate-y-0.5 hover:border-emerald-400 hover:shadow-md cursor-pointer"
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xl">{isBank ? "🏦" : isCash ? "💵" : "🔄"}</span>
-                      <p className="font-black text-slate-900 text-sm">{item.method}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xl shrink-0">{isBank ? "🏦" : isCash ? "💵" : "🔄"}</span>
+                      <p className="font-black text-slate-900 text-sm truncate group-hover:text-emerald-800">
+                        {item.method}
+                      </p>
                     </div>
-                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-800">
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-800 shrink-0">
                       {percentage}%
                     </span>
                   </div>
@@ -328,7 +445,12 @@ export default function AdminTreasuryManager({
                       style={{ width: `${Math.min(100, Math.max(5, percentage))}%` }}
                     />
                   </div>
-                </div>
+
+                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] font-black text-emerald-700">
+                    <span>دخول لمربع البنك والمودعين</span>
+                    <ChevronLeft className="h-4 w-4 transition group-hover:-translate-x-1" />
+                  </div>
+                </button>
               );
             })}
           </div>
@@ -349,7 +471,7 @@ export default function AdminTreasuryManager({
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              عرض كامل لجميع العمليات المودعة والمعتمدة في حسابك مع البحث والفرز وتصدير كشف Excel.
+              مرتبة ومفلترة حسب تاريخ القبول الفعلي للاستلام والمطابقة.
             </p>
           </div>
 
@@ -365,8 +487,8 @@ export default function AdminTreasuryManager({
               type="button"
               variant="outline"
               size="sm"
-              onClick={exportToCsv}
-              className="border-emerald-300 text-emerald-800 hover:bg-emerald-50 text-xs font-bold gap-1.5"
+              onClick={() => exportCsvRows(filteredDeposits, "كشف_إيداعات_الشامل")}
+              className="border-emerald-300 text-emerald-800 hover:bg-emerald-50 text-xs font-bold gap-1.5 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5 text-emerald-600" />
               تصدير كشف (Excel)
@@ -439,7 +561,7 @@ export default function AdminTreasuryManager({
               <thead className="border-b border-slate-200 bg-slate-100/80 text-slate-700 font-black">
                 <tr>
                   <th className="p-3 w-10 text-center">#</th>
-                  <th className="p-3">تاريخ وتوقيت الإيداع</th>
+                  <th className="p-3">تاريخ القبول الفعلي</th>
                   <th className="p-3">العميل</th>
                   <th className="p-3">طريقة الدفع</th>
                   <th className="p-3">رقم السند / الإشعار</th>
@@ -450,19 +572,23 @@ export default function AdminTreasuryManager({
                 {displayedDeposits.map((dep, idx) => {
                   const isBank = dep.method.includes("بنك") || dep.method.includes("الشمول");
                   const isCash = dep.method.includes("كاش");
+                  const effDate = getEffectiveDate(dep);
+                  const showOldReq = hasDifferentRequestDay(dep);
+
                   return (
                     <tr key={dep.id} className="hover:bg-slate-50/80 transition">
-                      <td className="p-3 text-center text-slate-400 font-mono text-[11px]">
-                        {idx + 1}
-                      </td>
+                      <td className="p-3 text-center text-slate-400 font-mono text-[11px]">{idx + 1}</td>
                       <td className="p-3 font-mono text-slate-700">
-                        {new Date(dep.createdAt).toLocaleString("ar-YE")}
+                        <div>{effDate.toLocaleString("ar-YE")}</div>
+                        {showOldReq && (
+                          <div className="text-[10px] text-amber-700 font-sans font-bold mt-0.5">
+                            (طلب سابق: {new Date(dep.createdAt).toLocaleDateString("ar-YE")})
+                          </div>
+                        )}
                       </td>
                       <td className="p-3">
                         <p className="font-black text-slate-950">{dep.userName || "عميل"}</p>
-                        {dep.userPhone && (
-                          <p className="font-mono text-[11px] text-slate-500">{dep.userPhone}</p>
-                        )}
+                        {dep.userPhone && <p className="font-mono text-[11px] text-slate-500">{dep.userPhone}</p>}
                         {dep.senderName && dep.senderName !== dep.userName && (
                           <p className="text-[10px] text-slate-400">المحول: {dep.senderName}</p>
                         )}
@@ -542,6 +668,215 @@ export default function AdminTreasuryManager({
           </div>
         )}
       </div>
+
+      {/* ================================================================= */}
+      {/* Interactive Bank / Method Report Modal (داخل مربع البنك المحدد)     */}
+      {/* ================================================================= */}
+      <Dialog
+        open={Boolean(activeBankBox)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setActiveBankBox(null);
+            setSelectedDepositorKey(null);
+            setBankSearchQuery("");
+          }
+        }}
+      >
+        <DialogContent dir="rtl" className="max-w-2xl max-h-[90vh] overflow-y-auto p-5 sm:p-6">
+          {activeBankBox && (
+            <div className="space-y-4">
+              <DialogHeader>
+                <DialogTitle className="text-right text-lg font-black text-slate-950 flex items-center gap-2">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-lg">
+                    {activeBankBox.includes("بنك") || activeBankBox.includes("الشمول")
+                      ? "🏦"
+                      : activeBankBox.includes("كاش")
+                      ? "💵"
+                      : "🔄"}
+                  </span>
+                  <span className="truncate">{activeBankBox}</span>
+                </DialogTitle>
+                <DialogDescription className="text-right text-xs text-slate-600">
+                  تقرير تفصيلي للمودعين والحوالات المعتمدة في هذه القناة (بحسب تاريخ القبول الفعلي).
+                </DialogDescription>
+              </DialogHeader>
+
+              {/* Period Selector directly inside the Bank Box */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1.5">
+                <div className="flex flex-wrap items-center gap-1">
+                  {PERIOD_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDepositorKey(null);
+                        onPeriodChange?.(opt.key);
+                      }}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-black transition cursor-pointer ${
+                        period === opt.key
+                          ? "bg-emerald-700 text-white shadow-xs"
+                          : "text-slate-700 hover:bg-white hover:text-slate-950"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                  {isRefreshing && <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-700 mr-1" />}
+                </div>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => exportCsvRows(bankBoxDeposits, `تقرير_${activeBankBox}`)}
+                  className="h-8 border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50 text-xs font-black cursor-pointer"
+                >
+                  <Download className="ml-1 h-3.5 w-3.5" /> تصدير Excel
+                </Button>
+              </div>
+
+              {/* Bank Summary KPI Strip */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-right">
+                  <span className="text-[11px] font-bold text-emerald-800 block">إجمالي المبلغ ({periodLabel})</span>
+                  <span className="font-mono text-lg sm:text-xl font-black text-emerald-950">
+                    {formatMoney(bankBoxTotal)} <small className="text-xs font-bold">ر.ي</small>
+                  </span>
+                </div>
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-right">
+                  <span className="text-[11px] font-bold text-blue-800 block">عدد المودعين</span>
+                  <span className="font-mono text-lg sm:text-xl font-black text-blue-950">
+                    {bankDepositors.length} <small className="text-xs font-bold">مودع</small>
+                  </span>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-right">
+                  <span className="text-[11px] font-bold text-slate-600 block">عدد العمليات</span>
+                  <span className="font-mono text-lg sm:text-xl font-black text-slate-900">
+                    {bankBoxDeposits.length} <small className="text-xs font-bold">عملية</small>
+                  </span>
+                </div>
+              </div>
+
+              {/* Search within this Bank Box */}
+              <div className="relative">
+                <input
+                  type="text"
+                  value={bankSearchQuery}
+                  onChange={(e) => setBankSearchQuery(e.target.value)}
+                  placeholder="ابحث باسم المودع (مثال: خالد الملا) أو رقم السند…"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-8 pr-9 text-xs font-bold text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                />
+                <Search className="absolute right-3 top-3 h-4 w-4 text-slate-400" />
+                {bankSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setBankSearchQuery("")}
+                    className="absolute left-3 top-2.5 text-xs font-bold text-slate-400 hover:text-slate-700"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              {/* Grouped Depositors List (Click any depositor to inspect their transfers) */}
+              {bankDepositors.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-xs font-bold text-slate-500">
+                  لا توجد إيداعات في ({activeBankBox}) خلال فترة ({periodLabel}). جرّب اختيار "هذا الأسبوع" أو "الكل".
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[45vh] overflow-y-auto pr-0.5">
+                  <p className="text-xs font-black text-slate-700 flex items-center gap-1.5">
+                    <Users className="h-4 w-4 text-emerald-700" />
+                    المودعون ({bankDepositors.length}) — اضغط على اسم أي مودع لعرض تفاصيل حوالاته:
+                  </p>
+
+                  {bankDepositors.map((depGroup) => {
+                    const isOpen = selectedDepositor?.key === depGroup.key;
+                    return (
+                      <div
+                        key={depGroup.key}
+                        className={`rounded-2xl border transition ${
+                          isOpen ? "border-emerald-400 bg-emerald-50/40 shadow-xs" : "border-slate-200 bg-white"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDepositorKey(isOpen ? null : depGroup.key)}
+                          className="flex w-full items-center justify-between gap-3 p-3.5 text-right cursor-pointer hover:bg-slate-50/70 rounded-2xl"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-black text-sm text-slate-950 truncate">{depGroup.userName}</p>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {depGroup.userPhone ? `📱 ${depGroup.userPhone} · ` : ""}
+                              {depGroup.count} {depGroup.count === 1 ? "عملية" : "عمليات"} · آخر قبول:{" "}
+                              {depGroup.latestDate.toLocaleDateString("ar-YE")}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="rounded-xl bg-emerald-100 px-3 py-1 font-mono text-sm font-black text-emerald-900">
+                              {formatMoney(depGroup.totalAmount)} ر.ي
+                            </span>
+                            <ChevronDown
+                              className={`h-4 w-4 text-slate-500 transition-transform ${
+                                isOpen ? "rotate-180 text-emerald-700" : ""
+                              }`}
+                            />
+                          </div>
+                        </button>
+
+                        {isOpen && (
+                          <div className="border-t border-emerald-200/70 px-3.5 pb-3.5 pt-2.5 space-y-2">
+                            {depGroup.rows.map((row) => (
+                              <div
+                                key={row.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-100 bg-white p-2.5 text-xs"
+                              >
+                                <div className="space-y-0.5">
+                                  <p className="font-mono font-bold text-slate-800">
+                                    📅 القبول: {getEffectiveDate(row).toLocaleString("ar-YE")}
+                                  </p>
+                                  {hasDifferentRequestDay(row) && (
+                                    <p className="text-[10px] font-bold text-amber-700">
+                                      (تاريخ الطلب السابق: {new Date(row.createdAt).toLocaleString("ar-YE")})
+                                    </p>
+                                  )}
+                                  {row.senderName && row.senderName !== depGroup.userName && (
+                                    <p className="text-[11px] text-slate-500">المحوّل: {row.senderName}</p>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  {row.referenceNumber && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopy(row.referenceNumber!)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] font-bold text-slate-700 hover:border-emerald-400 cursor-pointer"
+                                    >
+                                      {copiedRef === row.referenceNumber ? (
+                                        <Check className="h-3 w-3 text-emerald-600" />
+                                      ) : (
+                                        <Copy className="h-3 w-3 text-slate-400" />
+                                      )}
+                                      {row.referenceNumber}
+                                    </button>
+                                  )}
+                                  <span className="font-mono text-sm font-black text-emerald-700">
+                                    +{formatMoney(row.amount)} ر.ي
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

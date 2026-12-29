@@ -544,6 +544,8 @@ export default function AdminDashboard() {
           <AdminTreasuryManager
             period={period}
             periodLabel={periodLabel[period]}
+            onPeriodChange={setPeriod}
+            isRefreshing={isFetching}
             totalDeposits={overview?.totalDeposits ?? 0}
             depositsCount={overview?.depositsCount ?? 0}
             totalDeferredOwed={overview?.totalDeferredOwed ?? 0}
