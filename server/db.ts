@@ -1030,6 +1030,55 @@ export async function markAllNotificationsAsRead() {
   await db.update(notifications).set({ isRead: true });
 }
 
+export async function markUserNotificationAsRead(id: number, userId: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db
+    .update(notifications)
+    .set({ isRead: true })
+    .where(and(eq(notifications.id, id), eq(notifications.userId, userId)));
+}
+
+export async function markAllUserNotificationsAsRead(userId: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db
+    .update(notifications)
+    .set({ isRead: true })
+    .where(eq(notifications.userId, userId));
+}
+
+export async function sendPackageOfferBroadcast(input: {
+  adminId: number;
+  packageId: number;
+  title: string;
+  body: string;
+}) {
+  const { broadcastPushToAllUsers } = await import("./pushService");
+  const pushResult = await broadcastPushToAllUsers(
+    {
+      title: input.title,
+      body: input.body,
+      url: "/",
+      tag: `offer-pkg-${input.packageId}-${Date.now()}`,
+      data: { type: "package_offer", packageId: input.packageId },
+    },
+    true
+  );
+  await recordBroadcastCampaign({
+    adminId: input.adminId,
+    title: input.title,
+    body: input.body,
+    url: "/",
+    deliveredPushCount: pushResult.deliveredCount,
+    totalDevices: pushResult.totalDevices,
+  });
+  return {
+    deliveredPushCount: pushResult.deliveredCount,
+    totalDevices: pushResult.totalDevices,
+  };
+}
+
 export async function createTopUpRequest(input: InsertTopUpRequest) {
   const db = await getDb();
   if (!db) return null;
@@ -1677,7 +1726,7 @@ export async function createCustomerFreeGiftDeposit(input: {
     notifyUserPush(input.userId, {
       title: "🎁 مبروك! هدية رصيد مجاني من الشامل",
       body: `تم إضافة ${amountNum.toLocaleString("ar-YE")} ر.ي كهدية مجانية إلى محفظتك! رصيدك الحالي: ${parseFloat(newBalance).toLocaleString("ar-YE")} ر.ي`,
-      url: "/wallet",
+      url: "/",
       tag: `gift-${giftRef}`,
       data: { giftRef, amount: amountNum, newBalance, type: "free_gift" },
     }).catch((err) => console.warn("[Push] Error notifying user on free gift:", err));

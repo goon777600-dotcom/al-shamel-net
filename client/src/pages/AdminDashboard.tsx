@@ -30,6 +30,7 @@ import {
   RefreshCw,
   Save,
   Send,
+  MessageCircle,
   Server,
   Settings2,
   ShieldCheck,
@@ -1041,6 +1042,7 @@ type PackageDraft = {
   price: string;
   originalPrice: string;
   promoLabel: string;
+  notifyCustomers: boolean;
   category: "card" | "subscription";
   size: "small" | "medium" | "large" | "huge";
   color: "green" | "blue" | "purple" | "gold";
@@ -1108,6 +1110,7 @@ function PackageManager() {
     price: String(pkg.price),
     originalPrice: pkg.originalPrice ? String(pkg.originalPrice) : "",
     promoLabel: pkg.promoLabel || "",
+    notifyCustomers: true,
     category: pkg.category,
     size: pkg.size,
     color: pkg.color as PackageDraft["color"],
@@ -1118,10 +1121,16 @@ function PackageManager() {
   });
 
   const updateMutation = trpc.packages.update.useMutation({
-    onSuccess: async () => {
+    onSuccess: async res => {
       await refreshPackageViews();
       setDraft(null);
-      toast.success("تم حفظ تعديل الباقة بنجاح.");
+      if (res.offerNotified) {
+        toast.success(
+          `تم حفظ العرض وإرسال الإشعار تلقائياً للعملاء (${res.offerNotified.deliveredPushCount} جهاز + إشعار داخل التطبيق)!`
+        );
+      } else {
+        toast.success("تم حفظ تعديل الباقة بنجاح.");
+      }
     },
     onError: error => toast.error(error.message || "تعذر حفظ تعديل الباقة."),
   });
@@ -1148,10 +1157,16 @@ function PackageManager() {
   });
 
   const createMutation = trpc.packages.create.useMutation({
-    onSuccess: async () => {
+    onSuccess: async res => {
       await refreshPackageViews();
       setNewDraft(null);
-      toast.success("تمت إضافة الباقة الجديدة وهي جاهزة للعرض.");
+      if (res.offerNotified) {
+        toast.success(
+          `تمت إضافة الباقة والعرض وإرسال الإشعار تلقائياً للعملاء (${res.offerNotified.deliveredPushCount} جهاز)!`
+        );
+      } else {
+        toast.success("تمت إضافة الباقة الجديدة وهي جاهزة للعرض.");
+      }
     },
     onError: error => toast.error(error.message || "تعذر إضافة الباقة الجديدة."),
   });
@@ -1237,6 +1252,7 @@ function PackageManager() {
       price: "1000",
       originalPrice: "",
       promoLabel: "",
+      notifyCustomers: true,
       category: "card",
       size: "small",
       color: "green",
@@ -1626,6 +1642,22 @@ function PackageManager() {
                           %)
                         </div>
                       )}
+
+                      {draft.originalPrice.trim() && Number(draft.originalPrice) > Number(draft.price || 0) && (
+                        <label className="flex items-center gap-2 text-xs font-bold text-amber-950 cursor-pointer select-none pt-1">
+                          <input
+                            type="checkbox"
+                            checked={draft.notifyCustomers}
+                            onChange={e =>
+                              setDraft(current =>
+                                current ? { ...current, notifyCustomers: e.target.checked } : current
+                              )
+                            }
+                            className="h-4 w-4 accent-amber-600"
+                          />
+                          🔔 إرسال إشعار تلقائي للعملاء (داخل التطبيق + شاشة الجوال) فور حفظ العرض
+                        </label>
+                      )}
                     </div>
                     <textarea
                       value={draft.description}
@@ -1935,6 +1967,21 @@ function PackageManager() {
               >
                 <Send className="ml-1.5 h-3.5 w-3.5" />
                 {broadcastOfferMutation.isPending ? "جارٍ الإرسال…" : "تأكيد إرسال الإشعار الآن لجميع العملاء"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  const msg = `🌐 *شبكة الشامل لخدمات الإنترنت*\n*${offerNotifyDraft.title}*\n${offerNotifyDraft.body}`;
+                  try {
+                    navigator.clipboard?.writeText(msg);
+                    toast.success("تم نسخ نص العرض وجاهز للنشر في الواتساب!");
+                  } catch {}
+                  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+                }}
+                className="h-9 border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 text-xs font-black cursor-pointer"
+              >
+                <MessageCircle className="ml-1.5 h-3.5 w-3.5 text-emerald-700" /> إرسال / نسخ للواتساب
               </Button>
               <Button
                 type="button"

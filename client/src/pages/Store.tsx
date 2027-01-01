@@ -14,6 +14,7 @@ import AnnouncementHero from "@/components/AnnouncementHero";
 import UserManagerSettings from "@/components/UserManagerSettings";
 import InstallPwaBanner from "@/components/InstallPwaBanner";
 import PushNotificationPrompt, { HeaderPushBellButton } from "@/components/PushNotificationPrompt";
+import CustomerNotificationsBell from "@/components/CustomerNotificationsBell";
 import WhatsAppShareCard from "@/components/WhatsAppShareCard";
 import NetworkServicesSection from "@/components/NetworkServicesSection";
 
@@ -218,6 +219,7 @@ export default function Store() {
               </Button>
             ) : (
               <>
+                <CustomerNotificationsBell />
                 <HeaderPushBellButton onClick={() => setPushPromptOpen(true)} />
                 <button
                   type="button"

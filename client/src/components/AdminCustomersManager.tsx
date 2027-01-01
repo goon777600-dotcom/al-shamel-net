@@ -72,6 +72,13 @@ export default function AdminCustomersManager() {
   // Free Gift Deposit Form State (Manual gift - zero impact on treasury or customer debt)
   const [giftAmount, setGiftAmount] = useState("");
   const [giftNotes, setGiftNotes] = useState("");
+  const [lastSentGift, setLastSentGift] = useState<{
+    userName: string | null;
+    userPhone: string | null;
+    amount: number;
+    newBalance: string;
+    notes?: string;
+  } | null>(null);
 
   // Receipt Form State
   const [receiptAmount, setReceiptAmount] = useState("");
@@ -155,14 +162,20 @@ export default function AdminCustomersManager() {
   const freeGiftDepositMutation = trpc.usersAdmin.freeGiftDeposit.useMutation({
     onSuccess: (res) => {
       toast.success(
-        `🎁 تم إيداع هدية مجانية بمبلغ ${res.amount.toLocaleString("ar-YE")} ر.ي في محفظة (${res.userName || "العميل"}) بنجاح — دون التأثير على الصندوق أو كشف السداد!`
+        `🎁 تم إيداع هدية مجانية بمبلغ ${res.amount.toLocaleString("ar-YE")} ر.ي في محفظة (${res.userName || "العميل"}) بنجاح — ووصل إشعار للعميل في التطبيق!`
       );
       void utils.usersAdmin.list.invalidate();
       void utils.admin.overview.invalidate();
       void refetchStatement();
+      setLastSentGift({
+        userName: res.userName,
+        userPhone: res.userPhone,
+        amount: res.amount,
+        newBalance: res.newBalance,
+        notes: giftNotes.trim() || undefined,
+      });
       setGiftAmount("");
       setGiftNotes("");
-      setActiveCustomerTab("overview");
     },
     onError: (err) => {
       toast.error(err.message || "تعذر إيداع الهدية المجانية");
@@ -911,6 +924,7 @@ export default function AdminCustomersManager() {
             setActiveCustomerTab("overview");
             setResetPwdOpen(false);
             setLastResetPwd(null);
+            setLastSentGift(null);
           }
         }}
       >
@@ -1242,6 +1256,36 @@ export default function AdminCustomersManager() {
                     <Gift className="ml-1.5 h-4 w-4" />
                     {freeGiftDepositMutation.isPending ? "جارٍ إضافة الهدية…" : "تأكيد إيداع الهدية المجانية فوراً 🎁"}
                   </Button>
+
+                  {lastSentGift && (
+                    <div className="rounded-xl border-2 border-emerald-300 bg-emerald-50 p-3 space-y-2">
+                      <p className="text-xs font-black text-emerald-950">
+                        ✅ تم إيداع هدية {lastSentGift.amount.toLocaleString("ar-YE")} ر.ي ووصل إشعار التطبيق للعميل!
+                      </p>
+                      <Button
+                        type="button"
+                        onClick={() => {
+                          const phone = lastSentGift.userPhone || "";
+                          let cleanTarget = phone.replace(/[^0-9]/g, "");
+                          if (cleanTarget.startsWith("0")) cleanTarget = cleanTarget.replace(/^0+/, "");
+                          if (cleanTarget.length === 9) cleanTarget = `967${cleanTarget}`;
+                          const msg =
+                            `🎁 *مبروك أخي ${lastSentGift.userName || "الكريم"}!* 🌹\n` +
+                            `قدّمت لك إدارة *شبكة الشامل لخدمات الإنترنت* هدية رصيد مجاني بقيمة *${lastSentGift.amount.toLocaleString("ar-YE")} ر.ي* في محفظتك!\n` +
+                            (lastSentGift.notes ? `💬 السبب: ${lastSentGift.notes}\n` : "") +
+                            `💰 رصيد محفظتك الحالي: *${parseFloat(lastSentGift.newBalance).toLocaleString("ar-YE")} ر.ي*\n` +
+                            `يمكنك الشراء بها مباشرة الآن من التطبيق.`;
+                          const url = cleanTarget
+                            ? `https://wa.me/${cleanTarget}?text=${encodeURIComponent(msg)}`
+                            : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                          window.open(url, "_blank");
+                        }}
+                        className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-9 cursor-pointer"
+                      >
+                        <MessageCircle className="ml-1.5 h-4 w-4" /> إرسال رسالة تهنئة الهدية بالواتساب الآن
+                      </Button>
+                    </div>
+                  )}
                 </form>
               )}
 

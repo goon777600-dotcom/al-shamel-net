@@ -15,10 +15,12 @@ import {
   RefreshCw,
   CalendarClock,
   Power,
+  MessageCircle,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 
-type TemplateCategory = "friday" | "ramadan" | "offers";
+type TemplateCategory = "friday" | "ramadan" | "offers" | "technical";
 
 interface PromoTemplate {
   id: string;
@@ -117,6 +119,29 @@ const PROMO_TEMPLATES: PromoTemplate[] = [
     badge: "📢 تنبيه للعملاء",
     title: "📢 تنبيه هام من إدارة الشامل",
     body: "عملاءنا الكرام، نود إعلامكم بالتحديثات الجديدة في الشبكة — نتمنى لكم تجربة إنترنت سريعة ومستقرة دائماً. للتواصل: 777600474",
+  },
+
+  // 4. Technical & Maintenance Alerts
+  {
+    id: "tech_maintenance",
+    category: "technical",
+    badge: "🔧 خلل فني / صيانة طارئة",
+    title: "⚠️ تنبيه فني: صيانة طارئة في الشبكة",
+    body: "عملاءنا الكرام، يوجد حالياً خلل فني طارئ / صيانة مؤقتة في الشبكة وجارٍ العمل على حلها بأسرع وقت ممكن. نعتذر عن أي انقطاع ونشكركم لتفهمكم.",
+  },
+  {
+    id: "tech_slowdown",
+    category: "technical",
+    badge: "🐢 بطء مؤقت من المزود",
+    title: "⚡ تنبيه فني بخصوص سرعة الإنترنت",
+    body: "عملاءنا الأعزاء، نلاحظ حالياً بطئاً مؤقتاً من الخط الرئيسي، وفريق الصيانة يتابع معالجته ليعود الإنترنت بكامل سرعته خلال وقت قصير بإذن الله.",
+  },
+  {
+    id: "tech_restored",
+    category: "technical",
+    badge: "✅ عودة الخدمة للعمل",
+    title: "✅ تم إصلاح الخلل الفني وعادت الشبكة!",
+    body: "بشرى لعملائنا الكرام: تم الانتهاء من أعمال الصيانة وإصلاح الخلل الفني بنجاح، وشبكة الشامل نت تعمل الآن بكامل كفاءتها وسرعتها المعتادة 🌹",
   },
 ];
 
@@ -256,7 +281,7 @@ export default function AdminBroadcastPromo() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-black text-slate-950">
-                مركز الإشعارات الجماعية (أدعية · مناسبات · عروض)
+                مركز الإشعارات الجماعية (أدعية · عروض · تنبيهات فنية)
               </h2>
               <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-black text-amber-900 border border-amber-300">
                 📢 تواصل فوري
@@ -390,7 +415,7 @@ export default function AdminBroadcastPromo() {
             مكتبة القوالب الجاهزة بضغطة زر (يمكنك التعديل قبل الإرسال):
           </p>
 
-          <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 text-[11px] font-black">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-white p-1 text-[11px] font-black">
             <button
               type="button"
               onClick={() => setActiveCategory("friday")}
@@ -423,6 +448,17 @@ export default function AdminBroadcastPromo() {
               }`}
             >
               🔥 العروض والإعلانات
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveCategory("technical")}
+              className={`rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                activeCategory === "technical"
+                  ? "bg-rose-600 text-white shadow-xs"
+                  : "text-rose-800 hover:bg-rose-50"
+              }`}
+            >
+              ⚠️ خلل فني وصيانة
             </button>
           </div>
         </div>
@@ -483,16 +519,34 @@ export default function AdminBroadcastPromo() {
             <span>إرسال نسخة لجوال المدير أيضاً للتأكد من وصول الإشعار</span>
           </label>
 
-          <Button
-            type="submit"
-            disabled={sendBroadcastMutation.isPending || !title.trim() || !body.trim()}
-            className="h-11 w-full bg-gradient-to-r from-[#04162f] via-blue-800 to-blue-700 text-sm font-black text-white shadow-lg shadow-blue-950/15 hover:opacity-95 active:scale-[0.99] cursor-pointer"
-          >
-            <Send className="ml-2 h-4 w-4" />
-            {sendBroadcastMutation.isPending
-              ? "جارٍ إرسال الإشعار لجميع العملاء…"
-              : "إرسال الإشعار لجميع العملاء الآن 📢"}
-          </Button>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <Button
+              type="submit"
+              disabled={sendBroadcastMutation.isPending || !title.trim() || !body.trim()}
+              className="h-11 flex-1 bg-gradient-to-r from-[#04162f] via-blue-800 to-blue-700 text-sm font-black text-white shadow-lg shadow-blue-950/15 hover:opacity-95 active:scale-[0.99] cursor-pointer"
+            >
+              <Send className="ml-2 h-4 w-4" />
+              {sendBroadcastMutation.isPending
+                ? "جارٍ إرسال الإشعار لجميع العملاء…"
+                : "إرسال الإشعار لجميع العملاء الآن 📢"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!title.trim() || !body.trim()}
+              onClick={() => {
+                const msg = `🌐 *شبكة الشامل لخدمات الإنترنت*\n*${title.trim()}*\n${body.trim()}`;
+                try {
+                  navigator.clipboard?.writeText(msg);
+                  toast.success("تم نسخ الرسالة وجاهزة للنشر عبر الواتساب!");
+                } catch {}
+                window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+              }}
+              className="h-11 border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 text-xs font-black cursor-pointer"
+            >
+              <MessageCircle className="ml-1.5 h-4 w-4 text-emerald-700" /> إرسال / نسخ للواتساب
+            </Button>
+          </div>
         </div>
 
         {/* Live Lockscreen Preview */}

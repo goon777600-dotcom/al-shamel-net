@@ -40,6 +40,9 @@ import {
   getUserNotifications,
   markNotificationAsRead,
   markAllNotificationsAsRead,
+  markUserNotificationAsRead,
+  markAllUserNotificationsAsRead,
+  sendPackageOfferBroadcast,
   createTopUpRequest,
   getTopUpRequests,
   getUserTopUpRequests,
@@ -363,28 +366,73 @@ export const appRouter = router({
     update: adminProcedure
       .input(packageAdminInput.extend({
         id: z.number().int().positive(),
+        notifyCustomers: z.boolean().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        const { notifyCustomers, ...pkgFields } = input;
         const updated = await updatePackageFromAdmin({
-          ...input,
+          ...pkgFields,
           adminUserId: ctx.user.id,
           price: input.price.toFixed(2),
           originalPrice: input.originalPrice ? input.originalPrice.toFixed(2) : null,
           promoLabel: input.promoLabel || null,
         });
-        return { success: true, package: updated } as const;
+
+        let offerNotified: { deliveredPushCount: number; totalDevices: number } | null = null;
+        if (
+          notifyCustomers &&
+          updated &&
+          updated.isActive === 1 &&
+          updated.originalPrice &&
+          Number(updated.originalPrice) > Number(updated.price)
+        ) {
+          const label = updated.promoLabel || "عرض خاص";
+          const newPriceTxt = Number(updated.price).toLocaleString("ar-YE");
+          const oldPriceTxt = Number(updated.originalPrice).toLocaleString("ar-YE");
+          offerNotified = await sendPackageOfferBroadcast({
+            adminId: ctx.user.id,
+            packageId: updated.id,
+            title: `${label} على ${updated.name}!`,
+            body: `لا تفوّت العرض: احصل على ${updated.name} الآن بسعر ${newPriceTxt} ر.ي فقط بدلاً من ${oldPriceTxt} ر.ي! ادخل التطبيق الآن 🚀`,
+          }).catch(() => null);
+        }
+
+        return { success: true, package: updated, offerNotified } as const;
       }),
     create: adminProcedure
-      .input(packageAdminInput)
+      .input(packageAdminInput.extend({
+        notifyCustomers: z.boolean().optional(),
+      }))
       .mutation(async ({ ctx, input }) => {
+        const { notifyCustomers, ...pkgFields } = input;
         const created = await createPackageFromAdmin({
-          ...input,
+          ...pkgFields,
           adminUserId: ctx.user.id,
           price: input.price.toFixed(2),
           originalPrice: input.originalPrice ? input.originalPrice.toFixed(2) : null,
           promoLabel: input.promoLabel || null,
         });
-        return { success: true, package: created } as const;
+
+        let offerNotified: { deliveredPushCount: number; totalDevices: number } | null = null;
+        if (
+          notifyCustomers &&
+          created &&
+          created.isActive === 1 &&
+          created.originalPrice &&
+          Number(created.originalPrice) > Number(created.price)
+        ) {
+          const label = created.promoLabel || "عرض خاص";
+          const newPriceTxt = Number(created.price).toLocaleString("ar-YE");
+          const oldPriceTxt = Number(created.originalPrice).toLocaleString("ar-YE");
+          offerNotified = await sendPackageOfferBroadcast({
+            adminId: ctx.user.id,
+            packageId: created.id,
+            title: `${label} على ${created.name}!`,
+            body: `لا تفوّت العرض: احصل على ${created.name} الآن بسعر ${newPriceTxt} ر.ي فقط بدلاً من ${oldPriceTxt} ر.ي! ادخل التطبيق الآن 🚀`,
+          }).catch(() => null);
+        }
+
+        return { success: true, package: created, offerNotified } as const;
       }),
     clone: adminProcedure
       .input(z.object({ sourceId: z.number().int().positive() }))
@@ -408,30 +456,16 @@ export const appRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { broadcastPushToAllUsers } = await import("./pushService");
-        const { recordBroadcastCampaign } = await import("./db");
-        const pushResult = await broadcastPushToAllUsers(
-          {
-            title: input.title,
-            body: input.body,
-            url: "/",
-            tag: `offer-pkg-${input.packageId}-${Date.now()}`,
-            data: { type: "package_offer", packageId: input.packageId },
-          },
-          true
-        );
-        await recordBroadcastCampaign({
+        const stats = await sendPackageOfferBroadcast({
           adminId: ctx.user.id,
+          packageId: input.packageId,
           title: input.title,
           body: input.body,
-          url: "/",
-          deliveredPushCount: pushResult.deliveredCount,
-          totalDevices: pushResult.totalDevices,
         });
         return {
           success: true,
-          deliveredPushCount: pushResult.deliveredCount,
-          totalDevices: pushResult.totalDevices,
+          deliveredPushCount: stats.deliveredPushCount,
+          totalDevices: stats.totalDevices,
         };
       }),
   }),
@@ -837,6 +871,16 @@ export const appRouter = router({
       }),
     markAllAsRead: adminProcedure.mutation(async () => {
       await markAllNotificationsAsRead();
+      return { success: true };
+    }),
+    markMyAsRead: protectedProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        await markUserNotificationAsRead(input.id, ctx.user.id);
+        return { success: true };
+      }),
+    markAllMyAsRead: protectedProcedure.mutation(async ({ ctx }) => {
+      await markAllUserNotificationsAsRead(ctx.user.id);
       return { success: true };
     }),
   }),
